@@ -19,12 +19,12 @@ import {
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Star,
   Sun,
   Tag,
   X,
 } from 'lucide-react';
+import appIconUrl from '@/assets/app-icon.png';
 import {
   Badge,
   Button,
@@ -675,9 +675,12 @@ export default function App() {
             <div className="flex items-center gap-2.5">
               {/* 品牌 */}
               <div className="flex items-center gap-2.5 pr-1 select-none shrink-0">
-                <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-teal-600 to-emerald-800 text-white shadow-sm">
-                  <Sparkles className="h-4 w-4" />
-                </div>
+                <img
+                  src={appIconUrl}
+                  alt="AI Price Hub"
+                  className="h-8 w-8 rounded-[9px] shadow-sm object-cover"
+                  draggable={false}
+                />
                 <div>
                   <div className="text-[14px] font-bold tracking-tight leading-tight">
                     AI Price <span className="text-[var(--accent)]">Hub</span>
