@@ -120,6 +120,9 @@ export default function App() {
   const [searchHistory, setSearchHistory] = React.useState<string[]>(() => loadSearchHistory());
 
   const [query, setQuery] = React.useState(() => loadSettings().defaultQuery || 'team');
+  const [committedQuery, setCommittedQuery] = React.useState(
+    () => loadSettings().defaultQuery || 'team'
+  );
   const [items, setItems] = React.useState<OfferItem[]>([]);
   const [statusMap, setStatusMap] = React.useState<Record<string, SourceStatus>>({});
   const [fetchedAt, setFetchedAt] = React.useState('');
@@ -211,6 +214,7 @@ export default function App() {
       if (!q) return;
       if (inFlightRef.current && !force && q === lastQueryRef.current) return;
       lastQueryRef.current = q;
+      setCommittedQuery(q);
       inFlightRef.current = true;
       const seq = ++searchSeqRef.current;
       setLoading(true);
@@ -1036,9 +1040,14 @@ export default function App() {
             </div>
           </div>
 
-          {/* 首页直接可见：当前品类 30 天价格走势 + 刚刚降价速览（支持一键收起/展开全盘） */}
+          {/* 首页直接可见：当前搜索商品的实盘行情分布 / 30 天趋势 + 相关降价/低价现货速览 */}
           <HomeMarketPulse
-            query={query}
+            activeQuery={committedQuery}
+            tier={selectedTier}
+            subQuery={deferredSub}
+            items={filtered}
+            loading={loading}
+            onInspect={handleInspect}
             onOpenFullTrends={() => setViewIdx(1)}
           />
 

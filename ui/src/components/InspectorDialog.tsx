@@ -151,12 +151,13 @@ export function InspectorDialog({
     };
   }, [item?.lowb_id]);
 
-  if (!item) return null;
   const combinedHistory = React.useMemo(() => {
     const merged = [...remoteHistory, ...history];
     merged.sort((a, b) => a.ts - b.ts);
     return merged;
   }, [remoteHistory, history]);
+
+  if (!item) return null;
   const effPrice = effectivePrice(item);
   const effStock = effectiveStock(item);
   const host = item.shop_host || hostFromURL(item.url);
