@@ -14,7 +14,7 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          'bg-[var(--accent)] text-white dark:text-[#071c19] hover:bg-[var(--accent-strong)] shadow-xs',
+          'bg-gradient-to-r from-teal-500 via-sky-600 to-blue-600 text-white hover:brightness-105 shadow-xs',
         outline:
           'border border-[var(--border)] bg-[var(--surface-solid)] text-[var(--ink)] hover:border-[var(--accent)]/50 hover:bg-[var(--surface-hover)]',
         ghost:

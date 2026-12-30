@@ -672,7 +672,10 @@ export default function App() {
                 />
                 <div>
                   <div className="text-[14px] font-bold tracking-tight leading-tight">
-                    AI Price <span className="text-[var(--accent)]">Hub</span>
+                    AI Price{' '}
+                    <span className="bg-gradient-to-r from-teal-500 via-sky-600 to-blue-600 dark:from-teal-300 dark:via-sky-400 dark:to-blue-400 bg-clip-text text-transparent">
+                      Hub
+                    </span>
                   </div>
                   <div className="text-[10.5px] text-[var(--muted)] leading-tight">
                     AI 卡网聚合 · 实价护盾

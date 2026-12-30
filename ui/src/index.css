@@ -3,49 +3,49 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg: #f3f5f8;
-  --bg-mesh-1: rgba(15, 118, 110, 0.08);
-  --bg-mesh-2: rgba(59, 130, 246, 0.06);
+  --bg: #f4f7fb;
+  --bg-mesh-1: rgba(20, 184, 166, 0.09);
+  --bg-mesh-2: rgba(37, 99, 235, 0.08);
   --surface: rgba(255, 255, 255, 0.92);
   --surface-solid: #ffffff;
-  --surface-subtle: #f8fafc;
-  --surface-hover: #f1f6f5;
-  --glass-bg: rgba(255, 255, 255, 0.78);
+  --surface-subtle: #f7fafd;
+  --surface-hover: #eef6fc;
+  --glass-bg: rgba(255, 255, 255, 0.80);
   --glass-border: rgba(15, 23, 42, 0.08);
-  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.92);
   --border: rgba(15, 23, 42, 0.085);
   --ink: #0f172a;
   --ink-secondary: #475569;
   --muted: #64748b;
-  --accent: #0f766e;
-  --accent-strong: #0d5f59;
-  --accent-soft: rgba(15, 118, 110, 0.11);
+  --accent: #0284c7;
+  --accent-strong: #0369a1;
+  --accent-soft: rgba(2, 132, 199, 0.11);
   --seg-track: rgba(15, 23, 42, 0.055);
   --seg-thumb: #ffffff;
   --seg-thumb-shadow: 0 1px 3px rgba(15, 23, 42, 0.12), 0 0 0 0.5px rgba(15, 23, 42, 0.06);
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -10px rgba(15, 23, 42, 0.07);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -10px rgba(2, 132, 199, 0.09);
   --shadow-float: 0 16px 40px -12px rgba(15, 23, 42, 0.18), 0 0 0 1px rgba(15, 23, 42, 0.06);
   --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .dark {
-  --bg: #0c1012;
-  --bg-mesh-1: rgba(20, 184, 166, 0.11);
-  --bg-mesh-2: rgba(99, 102, 241, 0.08);
-  --surface: rgba(22, 28, 31, 0.94);
-  --surface-solid: #151b1e;
-  --surface-subtle: #1a2125;
-  --surface-hover: #1e282b;
-  --glass-bg: rgba(18, 24, 27, 0.80);
+  --bg: #0b1017;
+  --bg-mesh-1: rgba(20, 184, 166, 0.13);
+  --bg-mesh-2: rgba(56, 189, 248, 0.11);
+  --surface: rgba(17, 24, 34, 0.94);
+  --surface-solid: #111822;
+  --surface-subtle: #16202d;
+  --surface-hover: #1b2838;
+  --glass-bg: rgba(14, 20, 29, 0.82);
   --glass-border: rgba(255, 255, 255, 0.09);
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.07);
   --border: rgba(255, 255, 255, 0.085);
-  --ink: #eef4f6;
-  --ink-secondary: #b4c2c8;
-  --muted: #82949c;
-  --accent: #2dd4bf;
-  --accent-strong: #14b8a6;
-  --accent-soft: rgba(45, 212, 191, 0.14);
+  --ink: #eef4fa;
+  --ink-secondary: #b0c2d4;
+  --muted: #7f95ab;
+  --accent: #38bdf8;
+  --accent-strong: #0ea5e9;
+  --accent-soft: rgba(56, 189, 248, 0.14);
   --seg-track: rgba(255, 255, 255, 0.065);
   --seg-thumb: rgba(255, 255, 255, 0.14);
   --seg-thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.14);
@@ -150,7 +150,7 @@ html, body, #root {
 }
 
 .beam-active {
-  background: linear-gradient(90deg, rgba(15,118,110,0.07), rgba(45,212,191,0.17), rgba(56,189,248,0.11), rgba(15,118,110,0.07));
+  background: linear-gradient(90deg, rgba(20,184,166,0.08), rgba(14,165,233,0.18), rgba(37,99,235,0.12), rgba(20,184,166,0.08));
   background-size: 200% 100%;
   animation: border-beam-spin 1.8s linear infinite;
 }
