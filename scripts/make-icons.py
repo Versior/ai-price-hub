@@ -13,7 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RAW = os.path.join(ROOT, "resources", "icon_raw.png")
 OUT_1024 = os.path.join(ROOT, "resources", "icon_1024.png")
 TAURI_ICONS = os.path.join(ROOT, "src-tauri", "icons")
-DOCS_ICON = os.path.join(ROOT, "docs", "assets", "icon.png")
+DOCS_ICON = os.path.join(ROOT, "docs", "assets", "icon-v4.png")
 UI_ICON = os.path.join(ROOT, "ui", "src", "assets", "app-icon.png")
 
 

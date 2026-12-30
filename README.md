@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/icon.png" width="116" height="116" alt="AI Price Hub Icon" />
+<img src="docs/assets/icon-v4.png" width="116" height="116" alt="AI Price Hub Icon" />
 
 # AI Price Hub · AI 卡网聚合搜索
 
@@ -37,19 +37,19 @@
 <details open>
 <summary><b>☀️ 浅色主题（Light Mode · 首页实盘行情脉冲 + 分渠道筛选）</b></summary>
 <br />
-<img src="docs/assets/preview-light.png" alt="AI Price Hub Light Mode" width="100%" />
+<img src="docs/assets/preview-light-v4.png" alt="AI Price Hub Light Mode" width="100%" />
 </details>
 
 <details open>
 <summary><b>🌙 深色主题（Dark Mode）</b></summary>
 <br />
-<img src="docs/assets/preview-dark.png" alt="AI Price Hub Dark Mode" width="100%" />
+<img src="docs/assets/preview-dark-v4.png" alt="AI Price Hub Dark Mode" width="100%" />
 </details>
 
 <details>
 <summary><b>📈 30 天大盘行情趋势 & 实时降价异动流</b></summary>
 <br />
-<img src="docs/assets/preview-trends.png" alt="AI Price Hub Market Trends" width="100%" />
+<img src="docs/assets/preview-trends-v4.png" alt="AI Price Hub Market Trends" width="100%" />
 </details>
 
 ---
