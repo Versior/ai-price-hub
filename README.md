@@ -6,7 +6,7 @@
 
 **基于 Rust + Tauri v2 的轻量、极速、自带五重防封 IP 护盾的跨平台 AI 卡网聚合比价客户端**
 
-支持 **macOS（原生 WKWebView，仅 ~3.1 MB DMG）** 与 **Windows（原生 Edge WebView2，安装包 `.msi` / `.exe`）**
+支持 **macOS（Apple Silicon 原生 WKWebView，仅 ~4.7 MB DMG）** 与 **Windows（原生 Edge WebView2，安装包 `.msi` / `.exe`）**
 
 <p>
   <a href="https://github.com/Versior/ai-price-hub/actions/workflows/release.yml">
@@ -14,7 +14,7 @@
   </a>
   <img src="https://img.shields.io/badge/Rust-Tauri%20v2-ea580c?style=for-the-badge&logo=rust&logoColor=white" alt="Rust + Tauri v2" />
   <a href="https://github.com/Versior/ai-price-hub/releases">
-    <img src="https://img.shields.io/badge/macOS-12%2B-0f766e?style=for-the-badge&logo=apple&logoColor=white" alt="macOS" />
+    <img src="https://img.shields.io/badge/macOS-12%2B-0284c7?style=for-the-badge&logo=apple&logoColor=white" alt="macOS" />
   </a>
   <a href="https://github.com/Versior/ai-price-hub/releases">
     <img src="https://img.shields.io/badge/Windows-10%2F11%20x64-0284c7?style=for-the-badge&logo=windows&logoColor=white" alt="Windows" />
@@ -38,7 +38,7 @@
 采用 **React 19 + Tailwind CSS v4 + shadcn/ui（Radix UI）+ TanStack Virtual + Sonner** 打造，基于系统原生 WebView 离线单文件运行，支持**浅色 / 深色 / 跟随系统**三态外观与 **120Hz 零卡顿虚拟滚动**。
 
 <details open>
-<summary><b>☀️ 浅色主题（Light Mode）</b></summary>
+<summary><b>☀️ 浅色主题（Light Mode · 首页实盘行情脉冲 + 分渠道筛选）</b></summary>
 <br />
 <img src="docs/assets/preview-light.png" alt="AI Price Hub Light Mode" width="100%" />
 </details>
@@ -47,6 +47,12 @@
 <summary><b>🌙 深色主题（Dark Mode）</b></summary>
 <br />
 <img src="docs/assets/preview-dark.png" alt="AI Price Hub Dark Mode" width="100%" />
+</details>
+
+<details>
+<summary><b>📈 30 天大盘行情趋势 & 实时降价异动流</b></summary>
+<br />
+<img src="docs/assets/preview-trends.png" alt="AI Price Hub Market Trends" width="100%" />
 </details>
 
 ---
@@ -60,7 +66,8 @@
 | **最新时间优先合并** | 统一将 ISO-8601 UTC 转为本地时间与 Unix 时间戳，按**最新采集时间优先**去重合并，彻底告别「旧缓存僵尸低价覆盖最新实价」；多源报价不一致时自动标出价差区间。 |
 | **单条实价同步 + 五重防封护盾** | 列表阶段 0 店铺请求；点某条「核实实价」时按需单条同步原页真实售价、多规格区间、库存与下架状态，受持久化防封护盾严格保护，避免拉黑本机 IP。 |
 | **120Hz 虚拟滚动零卡顿** | 引入 `@tanstack/react-virtual` 虚拟列表 + `useDeferredValue` + 纯 GPU `translate3d` 液态玻璃分段控件，800–5,000+ 条商品切换倍率、筛选与滚动全程毫秒级响应。 |
-| **30天大盘走势 & 90天单品历史 & 降价榜** | 新增「**行情趋势**」频道，开箱即看 76 个品类的 **30 天最低价 / P25 / 中位价三线走势图**与**全网实时降价 / 补货异动流**；点开商品详情自动拉取 **90 天真实历史调价曲线**。 |
+| **首页行情脉冲 & 独立分渠道筛选** | 首屏直接展示当前搜索商品的**实时最低/P25/中位价、价格分布直方图与 30 天走势**以及**相关降价/低价现货 Top 3**；筛选栏将 **链动 / TG 渠道 / LowB / 数卡 / PriceAI / CardNav / AIProbe** 分开独立筛选并实时显示各渠道件数，点击商品标题直达原页。 |
+| **30天大盘走势 & 实时降价异动** | 「**行情趋势**」频道开箱即看 76 个品类的 **30 天最低价 / P25 / 中位价三线走势图**与**全网实时降价 / 补货 / 涨价异动流**。 |
 | **收藏追踪 & 本地快照** | 一键星标收藏商品并记录基准价，后续检索自动提示**涨价 / 降价幅度**，并与云端历史走势融合展示。 |
 | **偏好设置 & 快捷命令面板** | 内置可视化设置（数据源开关、翻页深度、系统/自定义 HTTP 代理、防封配额、列表密度、自定义常用词），按 `⌘K` / `Ctrl+K` 呼出命令面板，支持一键导出 **CSV** 或复制 **Markdown 比价表**。 |
 
@@ -108,14 +115,14 @@ flowchart LR
 
 前往 [**Releases 页面**](https://github.com/Versior/ai-price-hub/releases) 下载对应平台的最新安装包：
 
-- **macOS（Apple Silicon & Intel Universal）**：
-  - 下载 `AI-Price-Hub-macOS-universal.dmg`（或 `.zip`），拖入 `Applications` 文件夹即可使用。
+- **macOS（Apple Silicon）**：
+  - 下载 `AI-Price-Hub-4.0.0-macOS-arm64.dmg`，拖入 `Applications` 文件夹即可使用。
   - 首次打开若系统提示未公证的本地签名应用，右键点击应用选择 **「打开」** 一次即可，或执行：
     ```bash
     xattr -dr com.apple.quarantine "/Applications/AI 卡网聚合搜索.app"
     ```
 - **Windows（Windows 10 / 11 x64）**：
-  - 下载 `AI-Price-Hub-Windows-x64.exe`（绿色单文件，内置多分辨率图标与离线前端，系统预装 Edge WebView2 即可双击运行）。
+  - 下载 `.msi` 或 `.exe` 安装包（基于 Tauri v2 + 原生 Edge WebView2，轻量极速，内置简体中文安装向导）。
 
 ---
 
