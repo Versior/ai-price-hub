@@ -189,6 +189,8 @@ export const OfferRow = React.memo(function OfferRow({
           <Badge variant="outline">—</Badge>
         )}
         {Boolean(r.business) && <Badge variant="amber">Biz</Badge>}
+        {Boolean(r.suspect) && <Badge variant="rose">引流</Badge>}
+        {r.warranty && <Badge variant="emerald">保{r.warranty}</Badge>}
         {(r.sources?.length || 0) > 1 && <Badge variant="outline">{r.sources!.length}源</Badge>}
       </div>
 

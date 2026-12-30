@@ -45,13 +45,16 @@ import { ShieldDialog } from '@/components/ShieldDialog';
 import { InspectorDialog } from '@/components/InspectorDialog';
 import { SettingsDialog } from '@/components/SettingsDialog';
 import { CommandPalette } from '@/components/CommandPalette';
+import { ChannelsView } from '@/components/ChannelsView';
 import {
   MOD_KEY,
   isMacNative,
   openExternalURL,
+  postChannels,
   postSearch,
   postSettings,
   postShield,
+  postTgPreview,
   postVerify,
 } from '@/lib/bridge';
 import {
@@ -78,12 +81,16 @@ import {
 import type {
   AppSettings,
   BridgePayload,
+  ChannelsPayload,
   FavoriteRecord,
   OfferItem,
   PricePoint,
+  RelayChannel,
   ShieldStatus,
   SortMode,
   SourceStatus,
+  SupplierChannel,
+  TgPreviewResult,
   ThemeMode,
   VerifyResult,
 } from '@/types';
@@ -96,7 +103,8 @@ const TIER_OPTIONS = [
   { label: '10x', value: 10 },
   { label: '20x', value: 20 },
 ];
-const SOURCE_ORDER = ['cardnav', 'ldxp', 'aiprobe', 'priceai', 'business'];
+const SOURCE_ORDER = ['ldxp', 'lowb', 'priceai', 'shuka', 'cardnav', 'aiprobe', 'business'];
+const VIEW_TABS = ['卡网比价', 'TG / 货源', 'API 中转'];
 
 export default function App() {
   const [settings, setSettings] = React.useState<AppSettings>(() => loadSettings());
@@ -125,12 +133,21 @@ export default function App() {
   const [commandOpen, setCommandOpen] = React.useState(false);
   const [inspectedUrl, setInspectedUrl] = React.useState<string | null>(null);
 
+  // 视图与多渠道状态
+  const [viewIdx, setViewIdx] = React.useState(0);
+  const [suppliers, setSuppliers] = React.useState<SupplierChannel[]>([]);
+  const [relays, setRelays] = React.useState<RelayChannel[]>([]);
+  const [channelsLoading, setChannelsLoading] = React.useState(false);
+  const [tgPreviews, setTgPreviews] = React.useState<Record<string, TgPreviewResult>>({});
+  const [checkingTgUrl, setCheckingTgUrl] = React.useState<string | null>(null);
+
   // 筛选状态（即时响应控件，列表通过 useDeferredValue 异步平滑刷新）
   const [tierIdx, setTierIdx] = React.useState(0);
   const [sourceFilter, setSourceFilter] = React.useState('');
   const [onlyStock, setOnlyStock] = React.useState(true);
   const [businessOnly, setBusinessOnly] = React.useState(false);
   const [dropWeb, setDropWeb] = React.useState(true);
+  const [dropSuspect, setDropSuspect] = React.useState(true);
   const [onlyLong, setOnlyLong] = React.useState(false);
   const [onlyFresh, setOnlyFresh] = React.useState(false);
   const [onlyFavorites, setOnlyFavorites] = React.useState(false);
@@ -218,6 +235,29 @@ export default function App() {
     };
 
     window.hubShield = (s: ShieldStatus) => setShield(s);
+
+    window.hubChannels = (payload: ChannelsPayload) => {
+      setChannelsLoading(false);
+      if (!payload.ok) {
+        toast.error(payload.error || '渠道目录拉取失败');
+        return;
+      }
+      if (payload.type === 'relays') {
+        setRelays(payload.items as RelayChannel[]);
+      } else {
+        setSuppliers(payload.items as SupplierChannel[]);
+      }
+    };
+
+    window.hubTgPreview = (res: TgPreviewResult) => {
+      setCheckingTgUrl(null);
+      setTgPreviews((prev) => ({ ...prev, [res.url]: res }));
+      if (res.ok) {
+        toast.success(`已验证公开频道存活：${res.title || res.url}`);
+      } else {
+        toast.warning(res.error || '未能验证该频道公开状态');
+      }
+    };
 
     window.hubVerifyResult = (res: VerifyResult) => {
       setVerifyingUrl(null);
@@ -325,6 +365,7 @@ export default function App() {
   const deferredOnlyStock = React.useDeferredValue(onlyStock);
   const deferredBusiness = React.useDeferredValue(businessOnly);
   const deferredDropWeb = React.useDeferredValue(dropWeb);
+  const deferredDropSuspect = React.useDeferredValue(dropSuspect);
   const deferredOnlyLong = React.useDeferredValue(onlyLong);
   const deferredOnlyFresh = React.useDeferredValue(onlyFresh);
   const deferredOnlyFavs = React.useDeferredValue(onlyFavorites);
@@ -357,6 +398,7 @@ export default function App() {
       if (deferredDropWeb && /只能用网页|无法使用\s*codex|不能用\s*codex/i.test(r.title)) {
         return false;
       }
+      if (deferredDropSuspect && r.suspect) return false;
       if (deferredOnlyLong && !/长效|不踢|用到死|非轮转|不拉/.test(r.title)) return false;
       if (deferredOnlyFresh) {
         const f = getFreshness(r, nowSec);
@@ -405,6 +447,7 @@ export default function App() {
     deferredOnlyStock,
     deferredBusiness,
     deferredDropWeb,
+    deferredDropSuspect,
     deferredOnlyLong,
     deferredOnlyFresh,
     deferredPmin,
@@ -525,6 +568,7 @@ export default function App() {
     setOnlyStock(true);
     setBusinessOnly(false);
     setDropWeb(true);
+    setDropSuspect(true);
     setOnlyLong(false);
     setOnlyFresh(false);
     setOnlyFavorites(false);
@@ -757,52 +801,95 @@ export default function App() {
               </div>
             </div>
 
-            {/* 快捷常用词 + 最近搜索 */}
-            <div className="mt-2 flex items-center gap-1.5 overflow-x-auto">
-              <span className="text-[11px] text-[var(--muted)] shrink-0 mr-0.5">常用</span>
-              {settings.quickQueries.map((kw) => {
-                const active = query.trim().toLowerCase() === kw.toLowerCase();
-                return (
-                  <button
-                    key={kw}
-                    type="button"
-                    onClick={() => {
-                      setQuery(kw);
-                      triggerSearch(kw, false);
-                    }}
-                    className={cn(
-                      'rounded-full px-2.5 py-0.5 text-[11.5px] transition-colors cursor-pointer shrink-0 border',
-                      active
-                        ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
-                        : 'border-transparent bg-slate-500/8 text-[var(--ink-secondary)] hover:bg-slate-500/14'
-                    )}
-                  >
-                    {kw}
-                  </button>
-                );
-              })}
-              {searchHistory
-                .filter((h) => !settings.quickQueries.some((q0) => q0.toLowerCase() === h.toLowerCase()))
-                .slice(0, 3)
-                .map((h) => (
-                  <button
-                    key={`h-${h}`}
-                    type="button"
-                    onClick={() => {
-                      setQuery(h);
-                      triggerSearch(h, false);
-                    }}
-                    className="rounded-full border border-dashed border-[var(--border)] px-2 py-0.5 text-[11px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer shrink-0"
-                  >
-                    {h}
-                  </button>
-                ))}
+            {/* 快捷常用词 + 多渠道视图切换 */}
+            <div className="mt-2 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-1.5 overflow-x-auto min-w-0">
+                <span className="text-[11px] text-[var(--muted)] shrink-0 mr-0.5">常用</span>
+                {settings.quickQueries.map((kw) => {
+                  const active = viewIdx === 0 && query.trim().toLowerCase() === kw.toLowerCase();
+                  return (
+                    <button
+                      key={kw}
+                      type="button"
+                      onClick={() => {
+                        setViewIdx(0);
+                        setQuery(kw);
+                        triggerSearch(kw, false);
+                      }}
+                      className={cn(
+                        'rounded-full px-2.5 py-0.5 text-[11.5px] transition-colors cursor-pointer shrink-0 border',
+                        active
+                          ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                          : 'border-transparent bg-slate-500/8 text-[var(--ink-secondary)] hover:bg-slate-500/14'
+                      )}
+                    >
+                      {kw}
+                    </button>
+                  );
+                })}
+                {searchHistory
+                  .filter((h) => !settings.quickQueries.some((q0) => q0.toLowerCase() === h.toLowerCase()))
+                  .slice(0, 3)
+                  .map((h) => (
+                    <button
+                      key={`h-${h}`}
+                      type="button"
+                      onClick={() => {
+                        setViewIdx(0);
+                        setQuery(h);
+                        triggerSearch(h, false);
+                      }}
+                      className="rounded-full border border-dashed border-[var(--border)] px-2 py-0.5 text-[11px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer shrink-0"
+                    >
+                      {h}
+                    </button>
+                  ))}
+              </div>
+
+              <LiquidSegmented
+                className="shrink-0"
+                options={VIEW_TABS}
+                value={viewIdx}
+                onChange={(idx) => {
+                  setViewIdx(idx);
+                  if (idx === 1 && suppliers.length === 0) {
+                    setChannelsLoading(true);
+                    postChannels('tg', false);
+                  } else if (idx === 2 && relays.length === 0) {
+                    setChannelsLoading(true);
+                    postChannels('relays', false);
+                  }
+                }}
+                aria-label="主视图切换"
+              />
             </div>
           </div>
         </header>
 
-        {/* 中部工作区（固定 KPI + 筛选栏 + 弹性全高虚拟滚动表） */}
+        {/* 中部工作区（固定 KPI + 筛选栏 + 弹性全高虚拟滚动表 / 或多渠道目录视图） */}
         <main className="mx-auto flex min-h-0 w-full max-w-[1360px] flex-1 flex-col gap-3 px-5 py-3.5 z-10">
+          {viewIdx !== 0 ? (
+            <ChannelsView
+              mode={viewIdx === 1 ? 'tg' : 'relays'}
+              loading={channelsLoading}
+              suppliers={suppliers}
+              relays={relays}
+              tgPreviews={tgPreviews}
+              checkingTgUrl={checkingTgUrl}
+              onRefresh={() => {
+                setChannelsLoading(true);
+                postChannels(viewIdx === 1 ? 'tg' : 'relays', true);
+              }}
+              onVerifyTg={(url) => {
+                setCheckingTgUrl(url);
+                if (!postTgPreview(url)) {
+                  setCheckingTgUrl(null);
+                  toast.info('请在桌面客户端内验证公开 TG 频道');
+                }
+              }}
+            />
+          ) : (
+            <>
           {/* Bento KPI 行 */}
           <div className="grid shrink-0 grid-cols-12 gap-3">
             <div className="bento-card col-span-3 rounded-2xl p-3 flex flex-col justify-between">
@@ -1022,11 +1109,15 @@ export default function App() {
               </label>
               <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                 <Switch checked={dropWeb} onCheckedChange={setDropWeb} />
-                <span>排除网页版 / 无 codex</span>
+                <span>排网页版</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none" title="过滤补差价、专拍、8折优惠码、1元测试占位等虚假低价引流链接">
+                <Switch checked={dropSuspect} onCheckedChange={setDropSuspect} />
+                <span>滤引流/优惠码</span>
               </label>
               <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                 <Switch checked={onlyLong} onCheckedChange={setOnlyLong} />
-                <span>只要长效不踢</span>
+                <span>长效不踢</span>
               </label>
               <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                 <Switch checked={onlyFresh} onCheckedChange={setOnlyFresh} />
@@ -1136,6 +1227,8 @@ export default function App() {
               </div>
             )}
           </div>
+            </>
+          )}
 
           <footer className="shrink-0 flex items-center justify-between gap-2 px-1 text-[11px] text-[var(--muted)]">
             <span>

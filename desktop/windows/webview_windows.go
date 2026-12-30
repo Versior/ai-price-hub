@@ -103,6 +103,18 @@ func main() {
 		evalJSON(w, "hubShield", eng.ShieldSnapshot())
 	})
 
+	_ = w.Bind("hubWinChannels", func(kind string, force bool) {
+		go func() {
+			evalJSON(w, "hubChannels", eng.FetchChannels(kind, force))
+		}()
+	})
+
+	_ = w.Bind("hubWinTgPreview", func(rawURL string) {
+		go func() {
+			evalJSON(w, "hubTgPreview", eng.VerifyTelegramChannel(rawURL))
+		}()
+	})
+
 	_ = w.Bind("hubWinOpenExternal", func(rawURL string) {
 		u := strings.TrimSpace(rawURL)
 		if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {

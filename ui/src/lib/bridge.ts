@@ -69,6 +69,30 @@ export function postSettings(settings: AppSettings): void {
   }
 }
 
+export function postChannels(type: 'tg' | 'relays', force = false): boolean {
+  if (window.webkit?.messageHandlers?.channels) {
+    window.webkit.messageHandlers.channels.postMessage({ type, force });
+    return true;
+  }
+  if (typeof window.hubWinChannels === 'function') {
+    window.hubWinChannels(type, force);
+    return true;
+  }
+  return false;
+}
+
+export function postTgPreview(url: string): boolean {
+  if (window.webkit?.messageHandlers?.tgPreview) {
+    window.webkit.messageHandlers.tgPreview.postMessage({ url });
+    return true;
+  }
+  if (typeof window.hubWinTgPreview === 'function') {
+    window.hubWinTgPreview(url);
+    return true;
+  }
+  return false;
+}
+
 export function openExternalURL(url: string): void {
   const safe = (url || '').trim();
   if (!/^https?:\/\//i.test(safe)) return;

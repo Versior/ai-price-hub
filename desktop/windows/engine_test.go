@@ -90,3 +90,21 @@ func TestAntiBanShieldQuotaAndWAF(t *testing.T) {
 		t.Fatalf("expected WAF circuit breaker block")
 	}
 }
+
+func TestFakeLinkAndBaitFilter(t *testing.T) {
+	if IsValidProductURL("https://example.com/") {
+		t.Errorf("bare homepage URL should be rejected as non-product link")
+	}
+	if IsValidProductURL("javascript:alert(1)") {
+		t.Errorf("non-http URL should be rejected")
+	}
+	if !IsValidProductURL("https://wzyp.cn/item/b9jay2") {
+		t.Errorf("real product URL should be accepted")
+	}
+	if !IsSuspectBait("48个月team 8折优惠码 现拍现用") || !IsSuspectBait("1元补差价专拍链接") {
+		t.Errorf("bait/coupon/price-diff titles should be flagged as suspect")
+	}
+	if IsSuspectBait("ChatGPT Team 5x 独享席位 质保30天") {
+		t.Errorf("normal product title should not be flagged as suspect")
+	}
+}

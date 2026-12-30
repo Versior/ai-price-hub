@@ -49,8 +49,10 @@ static void InitRuntimeConfig(void) {
         gEnabledSources = [@{
             @"cardnav": @YES,
             @"ldxp": @YES,
+            @"lowb": @YES,
             @"aiprobe": @YES,
             @"priceai": @YES,
+            @"shuka": @YES,
             @"business": @YES,
         } mutableCopy];
     });
@@ -219,7 +221,7 @@ static void ApplyRuntimeSettings(NSDictionary *dict) {
     [gConfigLock lock];
     if ([dict[@"sources"] isKindOfClass:[NSDictionary class]]) {
         NSDictionary *srcs = dict[@"sources"];
-        for (NSString *k in @[@"cardnav", @"ldxp", @"aiprobe", @"priceai", @"business"]) {
+        for (NSString *k in @[@"cardnav", @"ldxp", @"lowb", @"aiprobe", @"priceai", @"shuka", @"business"]) {
             if (srcs[k] != nil) gEnabledSources[k] = @([srcs[k] boolValue]);
         }
     }
@@ -293,7 +295,9 @@ static void HTTPGet(NSString *urlString, NSTimeInterval timeout, HubDataBlock do
     }
 
     NSTimeInterval minGap = 1.5;
-    if ([host containsString:@"cardnav"] || [host containsString:@"priceai"]) {
+    if ([host containsString:@"cardnav"] || [host containsString:@"priceai"] ||
+        [host containsString:@"lowb"] || [host containsString:@"shukaplanet"] ||
+        [host isEqualToString:@"t.me"]) {
         minGap = 2.0;
     }
 
@@ -676,6 +680,33 @@ static void ClearVerifyPriceCacheOnly(void) {
 
 #pragma mark - 商品记录构造
 
+static BOOL IsValidProductURL(NSString *link) {
+    NSURL *u = [NSURL URLWithString:link];
+    if (!u) return NO;
+    NSString *scheme = u.scheme.lowercaseString;
+    if (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"]) return NO;
+    NSString *host = u.host.lowercaseString;
+    if (!host.length || ![host containsString:@"."]) return NO;
+    // 拒绝裸域名首页或无具体商品标识的引流占位链接
+    NSString *path = u.path ?: @"";
+    BOOL hasDetailPath = (path.length > 1 && ![path isEqualToString:@"/"]);
+    BOOL hasQuery = (u.query.length > 0);
+    return hasDetailPath || hasQuery;
+}
+
+static BOOL IsSuspectBaitTitle(NSString *title) {
+    static NSRegularExpression *re;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        re = [NSRegularExpression regularExpressionWithPattern:
+              @"补差价|专拍|拍前联系|改价|运费链接|测试链接|测试商品|优惠码|折扣码|8折优惠|7折优惠|仅咨询|联系客服下单|1元链接|定金|押金"
+                                                     options:NSRegularExpressionCaseInsensitive
+                                                       error:nil];
+    });
+    if (!title.length) return NO;
+    return [re firstMatchInString:title options:0 range:NSMakeRange(0, title.length)] != nil;
+}
+
 static NSDictionary *MakeOffer(NSString *source, id title, id price, id stock, id shop,
                                id urlString, id updated, id category, BOOL inStock,
                                NSDictionary *extra) {
@@ -684,6 +715,8 @@ static NSDictionary *MakeOffer(NSString *source, id title, id price, id stock, i
     NSNumber *priceNumber = NumberOrNil(price);
     NSString *link = NormalizeOfferURL(urlString);
     if (!cleanTitle.length || !priceNumber || !link.length) return nil;
+    double pv = priceNumber.doubleValue;
+    if (pv <= 0.0 || pv > 50000.0 || !IsValidProductURL(link)) return nil;
 
     NSString *updatedLocal = @"";
     NSInteger updatedTs = ParseTimestamp(updated, &updatedLocal);
@@ -695,6 +728,7 @@ static NSDictionary *MakeOffer(NSString *source, id title, id price, id stock, i
     BOOL isBusiness =
         ([cleanTitle rangeOfString:@"business" options:NSCaseInsensitiveSearch].location != NSNotFound)
         && ![cleanTitle.lowercaseString containsString:@"notion"];
+    BOOL isSuspect = IsSuspectBaitTitle(cleanTitle);
 
     NSURL *parsedURL = [NSURL URLWithString:link];
     NSString *shopHost = parsedURL.host.lowercaseString ?: @"";
@@ -713,6 +747,7 @@ static NSDictionary *MakeOffer(NSString *source, id title, id price, id stock, i
         @"in_stock": @(inStock),
         @"tier": @(TierOf(cleanTitle)),
         @"business": @(isBusiness),
+        @"suspect": @(isSuspect),
     } mutableCopy];
 
     if (extra) {
@@ -860,6 +895,9 @@ static void FetchAiprobe(NSString *query, NSInteger page, NSInteger maxPages,
 
 static NSDictionary *gBusinessCache = nil;
 static NSDictionary *gPriceaiSnapshotCache = nil;
+static NSDictionary *gShukaCache = nil;
+static NSDictionary *gSuppliersCache = nil;
+static NSDictionary *gRelaysCache = nil;
 static NSLock *gAuxCacheLock = nil;
 
 static void InitAuxCacheLock(void) {
@@ -1029,6 +1067,292 @@ static void FetchPriceai(NSString *query, BOOL force, NSMutableArray *out, Fetch
     });
 }
 
+/// Lowb.cc 公开只读接口（限频 ≤2 页、仅收在售 active 且标题/分类命中关键词的真实商品）
+static void FetchLowb(NSString *query, NSInteger page, NSInteger maxPages,
+                      NSMutableArray *out, FetchDoneBlock finished) {
+    NSInteger capped = MIN(maxPages, 2);
+    if (page > capped) { finished(NO, 0, nil); return; }
+    NSString *url = [NSString stringWithFormat:
+        @"https://lowb.cc/api/v1/public/products?q=%@&page=%ld&page_size=60",
+        PercentEncode(query), (long)page];
+    HTTPGet(url, 30, ^(NSData *data, NSError *error) {
+        if (error || !data) {
+            BOOL throttled = error && [error.userInfo[@"throttled"] boolValue];
+            NSInteger cd = throttled ? [error.userInfo[@"cooldown"] integerValue] : 0;
+            finished(throttled, cd, throttled ? nil : ErrorSummary(error));
+            return;
+        }
+        NSDictionary *root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if (![root isKindOfClass:[NSDictionary class]]) {
+            finished(NO, 0, page == 1 ? @"返回非 JSON 数据" : nil);
+            return;
+        }
+        NSArray *tokens = [[query lowercaseString] componentsSeparatedByCharactersInSet:
+                           [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        NSMutableArray *needles = [NSMutableArray array];
+        for (NSString *t in tokens) { if (t.length) [needles addObject:t]; }
+
+        for (NSDictionary *it in root[@"items"]) {
+            if (![it isKindOfClass:[NSDictionary class]]) continue;
+            NSString *avail = [it[@"availability"] isKindOfClass:[NSString class]] ? it[@"availability"] : @"active";
+            if (![avail isEqualToString:@"active"]) continue;
+            NSString *name = [it[@"name"] isKindOfClass:[NSString class]] ? it[@"name"] : @"";
+            NSString *catName = [it[@"category_name"] isKindOfClass:[NSString class]] ? it[@"category_name"] : @"";
+            // 避免因长描述里偶提关键词拉入完全不相关商品：要求标题或分类至少命中一个核心词
+            NSString *hay = [[NSString stringWithFormat:@"%@ %@", name, catName] lowercaseString];
+            BOOL relevant = (needles.count == 0);
+            for (NSString *n in needles) {
+                if ([hay containsString:n]) { relevant = YES; break; }
+            }
+            if (!relevant) continue;
+
+            NSNumber *stockCount = NumberOrNil(it[@"stock_count"]);
+            NSString *stockStatus = [it[@"stock_status"] isKindOfClass:[NSString class]] ? it[@"stock_status"] : @"";
+            BOOL inStock = [stockStatus isEqualToString:@"available"] || (stockCount != nil && stockCount.integerValue > 0);
+            NSMutableDictionary *extra = [NSMutableDictionary dictionary];
+            if ([it[@"delivery_type"] isKindOfClass:[NSString class]] && [it[@"delivery_type"] length]) {
+                extra[@"delivery"] = it[@"delivery_type"];
+            }
+            NSDictionary *made = MakeOffer(@"lowb", name, it[@"price"], stockCount,
+                                           it[@"shop_name"], it[@"product_url"],
+                                           it[@"last_synced_at"], catName, inStock, extra);
+            if (made) [out addObject:made];
+        }
+
+        NSInteger totalPages = [root[@"total_pages"] integerValue];
+        if (totalPages <= 0) totalPages = 1;
+        if (page >= totalPages || page >= capped) { finished(NO, 0, nil); return; }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
+                       dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            FetchLowb(query, page + 1, maxPages, out, finished);
+        });
+    });
+}
+
+static void FilterShukaItems(NSArray *items, NSString *query, NSMutableArray *out) {
+    NSArray *tokens = [[query lowercaseString] componentsSeparatedByCharactersInSet:
+                       [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSMutableArray *needles = [NSMutableArray array];
+    for (NSString *t in tokens) { if (t.length) [needles addObject:t]; }
+
+    for (NSDictionary *it in items) {
+        if (![it isKindOfClass:[NSDictionary class]]) continue;
+        NSString *title = [it[@"title"] isKindOfClass:[NSString class]] ? it[@"title"] : @"";
+        NSString *variant = [it[@"variant"] isKindOfClass:[NSString class]] ? it[@"variant"] : @"";
+        NSString *delivery = [it[@"delivery"] isKindOfClass:[NSString class]] ? it[@"delivery"] : @"";
+        NSString *hay = [[NSString stringWithFormat:@"%@ %@ %@", title, variant, delivery] lowercaseString];
+        BOOL all = needles.count > 0;
+        for (NSString *n in needles) {
+            if (![hay containsString:n]) { all = NO; break; }
+        }
+        if (!all) continue;
+
+        NSNumber *stock = NumberOrNil(it[@"stock"]);
+        BOOL inStock = (stock == nil || stock.integerValue > 0);
+        NSMutableDictionary *extra = [NSMutableDictionary dictionary];
+        if ([it[@"warranty"] isKindOfClass:[NSString class]] && [it[@"warranty"] length]) {
+            extra[@"warranty"] = it[@"warranty"];
+        }
+        if (delivery.length) extra[@"delivery"] = delivery;
+        NSDictionary *made = MakeOffer(@"shuka", title, it[@"price"], stock,
+                                       it[@"shop"], it[@"url"],
+                                       it[@"refreshed"], variant, inStock, extra);
+        if (made) [out addObject:made];
+    }
+}
+
+/// 数卡星球公开现货 JSON（本地复用 5 分钟）
+static void FetchShuka(NSString *query, BOOL force, NSMutableArray *out, FetchDoneBlock finished) {
+    InitAuxCacheLock();
+    if (!force) {
+        [gAuxCacheLock lock];
+        NSDictionary *cached = gShukaCache;
+        [gAuxCacheLock unlock];
+        if (cached && [[NSDate date] timeIntervalSinceDate:cached[@"at"]] < kPriceaiSnapshotTTL) {
+            FilterShukaItems(cached[@"items"], query, out);
+            finished(NO, 0, nil);
+            return;
+        }
+    }
+    HTTPGet(@"https://shukaplanet.com/api/prices.json", 25, ^(NSData *data, NSError *error) {
+        if (error || !data) {
+            BOOL throttled = error && [error.userInfo[@"throttled"] boolValue];
+            NSInteger cd = throttled ? [error.userInfo[@"cooldown"] integerValue] : 0;
+            finished(throttled, cd, throttled ? nil : ErrorSummary(error));
+            return;
+        }
+        NSDictionary *root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        NSArray *items = ([root isKindOfClass:[NSDictionary class]] && [root[@"items"] isKindOfClass:[NSArray class]])
+                             ? root[@"items"] : nil;
+        if (!items) {
+            finished(NO, 0, @"数卡星球 JSON 格式异常");
+            return;
+        }
+        [gAuxCacheLock lock];
+        gShukaCache = @{@"at": [NSDate date], @"items": items};
+        [gAuxCacheLock unlock];
+        FilterShukaItems(items, query, out);
+        finished(NO, 0, nil);
+    });
+}
+
+#pragma mark - 公开 TG 渠道目录、真实性预览与在线中转站监控
+
+static void FetchSuppliersDirectory(BOOL force, void (^done)(NSDictionary *payload)) {
+    InitAuxCacheLock();
+    if (!force) {
+        [gAuxCacheLock lock];
+        NSDictionary *cached = gSuppliersCache;
+        [gAuxCacheLock unlock];
+        if (cached && [[NSDate date] timeIntervalSinceDate:cached[@"at"]] < 300.0) {
+            done(cached[@"payload"]);
+            return;
+        }
+    }
+    HTTPGet(@"https://lowb.cc/api/v1/public/suppliers?page=1&page_size=100", 25, ^(NSData *data, NSError *error) {
+        if (error || !data) {
+            done(@{@"ok": @NO, @"type": @"tg", @"items": @[], @"error": ErrorSummary(error)});
+            return;
+        }
+        NSDictionary *root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        NSArray *rawItems = ([root isKindOfClass:[NSDictionary class]] && [root[@"items"] isKindOfClass:[NSArray class]])
+                                ? root[@"items"] : @[];
+        NSMutableArray *clean = [NSMutableArray array];
+        for (NSDictionary *it in rawItems) {
+            if (![it isKindOfClass:[NSDictionary class]]) continue;
+            NSString *u = [it[@"url"] isKindOfClass:[NSString class]] ? it[@"url"] : @"";
+            if (![u hasPrefix:@"http://"] && ![u hasPrefix:@"https://"]) continue;
+            NSString *lastLocal = @"";
+            NSInteger lastTs = ParseTimestamp(it[@"last_seen_at"], &lastLocal);
+            [clean addObject:@{
+                @"id": it[@"id"] ?: u,
+                @"name": Tidy([it[@"name"] isKindOfClass:[NSString class]] ? it[@"name"] : @""),
+                @"url": u,
+                @"hostname": [it[@"hostname"] isKindOfClass:[NSString class]] ? it[@"hostname"] : @"",
+                @"platform": [it[@"platform"] isKindOfClass:[NSString class]] ? it[@"platform"] : @"website",
+                @"tags": [it[@"tags"] isKindOfClass:[NSArray class]] ? it[@"tags"] : @[],
+                @"mentions_30d": NumberOrNil(it[@"mention_count_30d"]) ?: @0,
+                @"last_seen": lastLocal,
+                @"last_seen_ts": @(lastTs),
+            }];
+        }
+        NSDictionary *payload = @{
+            @"ok": @YES,
+            @"type": @"tg",
+            @"total": NumberOrNil(root[@"total"]) ?: @(clean.count),
+            @"items": clean,
+        };
+        [gAuxCacheLock lock];
+        gSuppliersCache = @{@"at": [NSDate date], @"payload": payload};
+        [gAuxCacheLock unlock];
+        done(payload);
+    });
+}
+
+static void FetchRelaysDirectory(BOOL force, void (^done)(NSDictionary *payload)) {
+    InitAuxCacheLock();
+    if (!force) {
+        [gAuxCacheLock lock];
+        NSDictionary *cached = gRelaysCache;
+        [gAuxCacheLock unlock];
+        if (cached && [[NSDate date] timeIntervalSinceDate:cached[@"at"]] < 300.0) {
+            done(cached[@"payload"]);
+            return;
+        }
+    }
+    HTTPGet(@"https://lowb.cc/api/v1/public/relays?online_only=true&page=1&page_size=100", 25, ^(NSData *data, NSError *error) {
+        if (error || !data) {
+            done(@{@"ok": @NO, @"type": @"relays", @"items": @[], @"error": ErrorSummary(error)});
+            return;
+        }
+        NSDictionary *root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        NSArray *rawItems = ([root isKindOfClass:[NSDictionary class]] && [root[@"items"] isKindOfClass:[NSArray class]])
+                                ? root[@"items"] : @[];
+        NSMutableArray *clean = [NSMutableArray array];
+        for (NSDictionary *it in rawItems) {
+            if (![it isKindOfClass:[NSDictionary class]]) continue;
+            NSString *u = [it[@"url"] isKindOfClass:[NSString class]] ? it[@"url"] : @"";
+            if (![u hasPrefix:@"http://"] && ![u hasPrefix:@"https://"]) continue;
+            if (![it[@"online"] boolValue]) continue;
+            [clean addObject:@{
+                @"id": it[@"id"] ?: u,
+                @"name": Tidy([it[@"name"] isKindOfClass:[NSString class]] ? it[@"name"] : @""),
+                @"url": u,
+                @"hostname": [it[@"hostname"] isKindOfClass:[NSString class]] ? it[@"hostname"] : @"",
+                @"system": [it[@"system_label"] isKindOfClass:[NSString class]] ? it[@"system_label"] : @"",
+                @"latency_ms": NumberOrNil(it[@"latency_ms"]) ?: @0,
+                @"uptime_30d": NumberOrNil(it[@"uptime_30d_pct"]) ?: @0,
+                @"register_enabled": @((BOOL)[it[@"register_enabled"] boolValue]),
+                @"tags": [it[@"tags"] isKindOfClass:[NSArray class]] ? it[@"tags"] : @[],
+            }];
+        }
+        NSDictionary *payload = @{
+            @"ok": @YES,
+            @"type": @"relays",
+            @"total": NumberOrNil(root[@"total"]) ?: @(clean.count),
+            @"items": clean,
+        };
+        [gAuxCacheLock lock];
+        gRelaysCache = @{@"at": [NSDate date], @"payload": payload};
+        [gAuxCacheLock unlock];
+        done(payload);
+    });
+}
+
+/// 真实性校验公开 Telegram 频道（访问官方只读网页预览 https://t.me/s/<handle>）
+static void VerifyPublicTelegramChannel(NSString *rawURL, void (^done)(NSDictionary *result)) {
+    NSURL *u = [NSURL URLWithString:rawURL ?: @""];
+    NSString *host = u.host.lowercaseString;
+    if (!u || !([host isEqualToString:@"t.me"] || [host isEqualToString:@"telegram.me"])) {
+        done(@{@"ok": @NO, @"url": rawURL ?: @"", @"error": @"仅支持 t.me 公开频道核验"});
+        return;
+    }
+    NSString *handle = [u.path stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/"]];
+    if ([handle hasPrefix:@"s/"]) handle = [handle substringFromIndex:2];
+    if (!handle.length || [handle hasPrefix:@"+"] || [handle containsString:@"/"]) {
+        done(@{@"ok": @NO, @"url": rawURL ?: @"", @"error": @"私有邀请链接或机器人暂不支持网页预览，请点外链确认"});
+        return;
+    }
+    NSString *previewURL = [NSString stringWithFormat:@"https://t.me/s/%@", handle];
+    HTTPGet(previewURL, 15, ^(NSData *data, NSError *error) {
+        if (error || !data) {
+            done(@{@"ok": @NO, @"url": rawURL, @"error": ErrorSummary(error)});
+            return;
+        }
+        NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"";
+        NSRegularExpression *reTitle = [NSRegularExpression regularExpressionWithPattern:@"tgme_channel_info_header_title[^>]*><span[^>]*>(.*?)</span>" options:NSRegularExpressionDotMatchesLineSeparators error:nil];
+        NSRegularExpression *reSubs = [NSRegularExpression regularExpressionWithPattern:@"tgme_channel_info_counter[^>]*><span[^>]*>(.*?)</span>" options:NSRegularExpressionDotMatchesLineSeparators error:nil];
+        NSRegularExpression *reMsgs = [NSRegularExpression regularExpressionWithPattern:@"tgme_widget_message_text[^>]*>(.*?)</div>" options:NSRegularExpressionDotMatchesLineSeparators error:nil];
+        NSRegularExpression *reTags = [NSRegularExpression regularExpressionWithPattern:@"<[^>]+>" options:0 error:nil];
+
+        NSTextCheckingResult *tm = [reTitle firstMatchInString:html options:0 range:NSMakeRange(0, html.length)];
+        NSString *title = tm ? Tidy([reTags stringByReplacingMatchesInString:[html substringWithRange:[tm rangeAtIndex:1]] options:0 range:NSMakeRange(0, [tm rangeAtIndex:1].length) withTemplate:@" "]) : @"";
+        NSTextCheckingResult *sm = [reSubs firstMatchInString:html options:0 range:NSMakeRange(0, html.length)];
+        NSString *subs = sm ? Tidy([html substringWithRange:[sm rangeAtIndex:1]]) : @"";
+
+        NSArray<NSTextCheckingResult *> *ms = [reMsgs matchesInString:html options:0 range:NSMakeRange(0, html.length)];
+        NSMutableArray *snippets = [NSMutableArray array];
+        NSInteger start = MAX(0, (NSInteger)ms.count - 2);
+        for (NSInteger i = (NSInteger)ms.count - 1; i >= start; i--) {
+            NSString *rawMsg = [html substringWithRange:[ms[i] rangeAtIndex:1]];
+            NSString *plain = Tidy([reTags stringByReplacingMatchesInString:rawMsg options:0 range:NSMakeRange(0, rawMsg.length) withTemplate:@" "]);
+            if (plain.length > 180) plain = [[plain substringToIndex:180] stringByAppendingString:@"…"];
+            if (plain.length) [snippets addObject:plain];
+        }
+
+        BOOL alive = (title.length > 0 || snippets.count > 0);
+        done(@{
+            @"ok": @(alive),
+            @"url": rawURL,
+            @"alive": @(alive),
+            @"title": title,
+            @"subscribers": subs,
+            @"recent_messages": snippets,
+            @"error": alive ? @"" : @"该频道未开启公开预览或已失效/私密",
+        });
+    });
+}
+
 #pragma mark - 精准价格合并与聚合
 
 typedef void (^HubSearchBlock)(NSArray *items, NSDictionary *status, BOOL fromCache, NSString *fetchedAt);
@@ -1139,6 +1463,16 @@ static void SearchAll(NSString *query, BOOL force, HubSearchBlock done) {
         });
     }
 
+    if (IsSourceEnabled(@"lowb")) {
+        dispatch_group_enter(group);
+        NSMutableArray *lowb = [NSMutableArray array];
+        NSDate *tLowb = [NSDate date];
+        FetchLowb(query, 1, maxP, lowb, ^(BOOL throttled, NSInteger cd, NSString *err) {
+            record(@"lowb", lowb, throttled, cd, err, tLowb);
+            dispatch_group_leave(group);
+        });
+    }
+
     if (IsSourceEnabled(@"aiprobe")) {
         dispatch_group_enter(group);
         NSMutableArray *aiprobe = [NSMutableArray array];
@@ -1165,6 +1499,16 @@ static void SearchAll(NSString *query, BOOL force, HubSearchBlock done) {
         NSDate *tPriceai = [NSDate date];
         FetchPriceai(query, force, priceai, ^(BOOL throttled, NSInteger cd, NSString *err) {
             record(@"priceai", priceai, throttled, cd, err, tPriceai);
+            dispatch_group_leave(group);
+        });
+    }
+
+    if (IsSourceEnabled(@"shuka")) {
+        dispatch_group_enter(group);
+        NSMutableArray *shuka = [NSMutableArray array];
+        NSDate *tShuka = [NSDate date];
+        FetchShuka(query, force, shuka, ^(BOOL throttled, NSInteger cd, NSString *err) {
+            record(@"shuka", shuka, throttled, cd, err, tShuka);
             dispatch_group_leave(group);
         });
     }
@@ -1222,8 +1566,16 @@ static void SearchAll(NSString *query, BOOL force, HubSearchBlock done) {
             winner[@"alt_max_price"] = @(maxP);
             BOOL mergedBiz = [winner[@"business"] boolValue] || [loser[@"business"] boolValue];
             winner[@"business"] = @(mergedBiz);
+            BOOL mergedSuspect = [winner[@"suspect"] boolValue] || [loser[@"suspect"] boolValue];
+            winner[@"suspect"] = @(mergedSuspect);
             winner[@"in_stock"] = @((BOOL)[winner[@"in_stock"] boolValue]);
             winner[@"tier"] = @(MAX([winner[@"tier"] integerValue], [loser[@"tier"] integerValue]));
+            if (![winner[@"warranty"] length] && [loser[@"warranty"] length]) {
+                winner[@"warranty"] = loser[@"warranty"];
+            }
+            if (![winner[@"delivery"] length] && [loser[@"delivery"] length]) {
+                winner[@"delivery"] = loser[@"delivery"];
+            }
             if (![winner[@"stock"] isKindOfClass:[NSNumber class]] && [loser[@"stock"] isKindOfClass:[NSNumber class]]) {
                 winner[@"stock"] = loser[@"stock"];
             }
@@ -1714,6 +2066,26 @@ static NSString *const kVerifyObserverJS = @"(function(){\n"
             ApplyRuntimeSettings(message.body);
             [self pushShield];
         }
+    } else if ([message.name isEqualToString:@"channels"]) {
+        NSDictionary *b = [message.body isKindOfClass:[NSDictionary class]] ? message.body : @{};
+        NSString *type = [b[@"type"] isKindOfClass:[NSString class]] ? b[@"type"] : @"tg";
+        BOOL force = [b[@"force"] boolValue];
+        __weak typeof(self) weakSelf = self;
+        if ([type isEqualToString:@"relays"]) {
+            FetchRelaysDirectory(force, ^(NSDictionary *payload) {
+                [weakSelf evalCallback:@"hubChannels" payload:payload];
+            });
+        } else {
+            FetchSuppliersDirectory(force, ^(NSDictionary *payload) {
+                [weakSelf evalCallback:@"hubChannels" payload:payload];
+            });
+        }
+    } else if ([message.name isEqualToString:@"tgPreview"]) {
+        NSString *url = [message.body isKindOfClass:[NSDictionary class]] ? message.body[@"url"] : message.body;
+        __weak typeof(self) weakSelf = self;
+        VerifyPublicTelegramChannel(url, ^(NSDictionary *res) {
+            [weakSelf evalCallback:@"hubTgPreview" payload:res];
+        });
     } else if ([message.name isEqualToString:@"openExternal"]) {
         [self handleOpenExternal:message.body];
     }
@@ -1833,6 +2205,8 @@ static NSString *const kVerifyObserverJS = @"(function(){\n"
     [config.userContentController addScriptMessageHandler:self.bridge name:@"verify"];
     [config.userContentController addScriptMessageHandler:self.bridge name:@"shield"];
     [config.userContentController addScriptMessageHandler:self.bridge name:@"settings"];
+    [config.userContentController addScriptMessageHandler:self.bridge name:@"channels"];
+    [config.userContentController addScriptMessageHandler:self.bridge name:@"tgPreview"];
     [config.userContentController addScriptMessageHandler:self.bridge name:@"openExternal"];
 
     self.webView = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:config];
@@ -1981,6 +2355,8 @@ static NSString *const kVerifyObserverJS = @"(function(){\n"
     [config.userContentController addScriptMessageHandler:self.bridge name:@"verify"];
     [config.userContentController addScriptMessageHandler:self.bridge name:@"shield"];
     [config.userContentController addScriptMessageHandler:self.bridge name:@"settings"];
+    [config.userContentController addScriptMessageHandler:self.bridge name:@"channels"];
+    [config.userContentController addScriptMessageHandler:self.bridge name:@"tgPreview"];
     [config.userContentController addScriptMessageHandler:self.bridge name:@"openExternal"];
 
     self.webView = [[WKWebView alloc] initWithFrame:frame configuration:config];

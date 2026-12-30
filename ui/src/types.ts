@@ -17,6 +17,9 @@ export interface OfferItem {
   in_stock: boolean;
   tier: number;
   business: boolean;
+  suspect?: boolean;
+  warranty?: string;
+  delivery?: string;
   stale_days?: number;
   freshness?: string;
   min_qty?: number;
@@ -102,8 +105,10 @@ export interface AppSettings {
   sources: {
     cardnav: boolean;
     ldxp: boolean;
+    lowb: boolean;
     aiprobe: boolean;
     priceai: boolean;
+    shuka: boolean;
     business: boolean;
   };
   maxPages: number;
@@ -128,6 +133,48 @@ export interface PricePoint {
   verified?: boolean;
 }
 
+export interface SupplierChannel {
+  id: string;
+  name: string;
+  url: string;
+  hostname: string;
+  platform: string;
+  tags: string[];
+  mentions_30d: number;
+  last_seen: string;
+  last_seen_ts: number;
+}
+
+export interface RelayChannel {
+  id: string;
+  name: string;
+  url: string;
+  hostname: string;
+  system: string;
+  latency_ms: number;
+  uptime_30d: number;
+  register_enabled: boolean;
+  tags: string[];
+}
+
+export interface ChannelsPayload {
+  ok: boolean;
+  type: 'tg' | 'relays';
+  total?: number;
+  items: Array<SupplierChannel | RelayChannel>;
+  error?: string;
+}
+
+export interface TgPreviewResult {
+  ok: boolean;
+  url: string;
+  alive?: boolean;
+  title?: string;
+  subscribers?: string;
+  recent_messages?: string[];
+  error?: string;
+}
+
 declare global {
   interface Window {
     webkit?: {
@@ -136,6 +183,8 @@ declare global {
         verify?: { postMessage: (msg: { url: string }) => void };
         shield?: { postMessage: (msg: { action: 'get' | 'clear_cache' }) => void };
         settings?: { postMessage: (msg: Partial<AppSettings>) => void };
+        channels?: { postMessage: (msg: { type: 'tg' | 'relays'; force?: boolean }) => void };
+        tgPreview?: { postMessage: (msg: { url: string }) => void };
         openExternal?: { postMessage: (msg: { url: string }) => void };
       };
     };
@@ -144,12 +193,16 @@ declare global {
     hubWinVerify?: (url: string) => void;
     hubWinShield?: (action: string) => void;
     hubWinSettings?: (json: string) => void;
+    hubWinChannels?: (type: string, force: boolean) => void;
+    hubWinTgPreview?: (url: string) => void;
     hubWinOpenExternal?: (url: string) => void;
     // 统一原生 → 前端回调
     hubRender?: (payload: BridgePayload) => void;
     hubError?: (msg: string) => void;
     hubVerifyResult?: (res: VerifyResult) => void;
     hubShield?: (shield: ShieldStatus) => void;
+    hubChannels?: (payload: ChannelsPayload) => void;
+    hubTgPreview?: (res: TgPreviewResult) => void;
     hubForceRefresh?: () => void;
     hubSearch?: (q: string, force?: boolean) => void;
     hubOpenSettings?: () => void;

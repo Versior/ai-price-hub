@@ -30,7 +30,9 @@ interface SettingsDialogProps {
 
 const SOURCE_LABELS: Array<{ key: keyof AppSettings['sources']; name: string; desc: string }> = [
   { key: 'ldxp', name: 'ldxp', desc: '链动小铺聚合接口（商品全、带 staleDays/TG）' },
+  { key: 'lowb', name: 'lowb', desc: 'Lowb.cc 行情公开接口（11万+ 商品库，自动过滤非在售）' },
   { key: 'priceai', name: 'priceai', desc: 'Price Radar 公开快照（刷新极快，5分钟复用）' },
+  { key: 'shuka', name: 'shuka', desc: '数卡星球公开精选现货 JSON（带质保天数，5分钟复用）' },
   { key: 'cardnav', name: 'cardnav', desc: 'CardNav 市场（限流较严，遇验证自动冷却）' },
   { key: 'aiprobe', name: 'aiprobe', desc: 'AIProbe 目录接口' },
   { key: 'business', name: 'business', desc: 'Business 专属通道（3分钟复用缓存）' },

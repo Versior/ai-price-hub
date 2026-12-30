@@ -16,8 +16,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sources: {
     cardnav: true,
     ldxp: true,
+    lowb: true,
     aiprobe: true,
     priceai: true,
+    shuka: true,
     business: true,
   },
   maxPages: 3,

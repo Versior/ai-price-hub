@@ -47,6 +47,9 @@ type Offer struct {
 	InStock      bool     `json:"in_stock"`
 	Tier         int      `json:"tier"`
 	Business     bool     `json:"business"`
+	Suspect      bool     `json:"suspect,omitempty"`
+	Warranty     string   `json:"warranty,omitempty"`
+	Delivery     string   `json:"delivery,omitempty"`
 	StaleDays    *int     `json:"stale_days,omitempty"`
 	Freshness    string   `json:"freshness,omitempty"`
 	MinQty       *int     `json:"min_qty,omitempty"`
@@ -132,13 +135,19 @@ type Engine struct {
 	lastHit    map[string]time.Time
 	aggCool    map[string]time.Time
 
-	cacheMu       sync.Mutex
-	searchCache   map[string]searchCacheEntry
-	bizCacheAt    time.Time
-	bizCache      []Offer
-	priceaiAt     time.Time
-	priceaiGenAt  string
-	priceaiProds  []map[string]any
+	cacheMu        sync.Mutex
+	searchCache    map[string]searchCacheEntry
+	bizCacheAt     time.Time
+	bizCache       []Offer
+	priceaiAt      time.Time
+	priceaiGenAt   string
+	priceaiProds   []map[string]any
+	shukaAt        time.Time
+	shukaItems     []map[string]any
+	suppliersAt    time.Time
+	suppliersCache map[string]any
+	relaysAt       time.Time
+	relaysCache    map[string]any
 
 	shieldMu      sync.Mutex
 	verifyBusy    bool
@@ -161,7 +170,7 @@ func NewEngine(cacheDir string) *Engine {
 	e := &Engine{
 		cacheDir: cacheDir,
 		enabledSources: map[string]bool{
-			"cardnav": true, "ldxp": true, "aiprobe": true, "priceai": true, "business": true,
+			"cardnav": true, "ldxp": true, "lowb": true, "aiprobe": true, "priceai": true, "shuka": true, "business": true,
 		},
 		maxPages:        3,
 		proxyMode:       "system",
@@ -200,7 +209,7 @@ func (e *Engine) ApplySettings(s RuntimeSettings) {
 	e.cfgMu.Lock()
 	defer e.cfgMu.Unlock()
 	if s.Sources != nil {
-		for _, k := range []string{"cardnav", "ldxp", "aiprobe", "priceai", "business"} {
+		for _, k := range []string{"cardnav", "ldxp", "lowb", "aiprobe", "priceai", "shuka", "business"} {
 			if v, ok := s.Sources[k]; ok {
 				e.enabledSources[k] = v
 			}
@@ -375,10 +384,31 @@ func (e *Engine) ShieldSnapshot() map[string]any {
 // ── 工具函数 ──
 
 var (
-	reSpaces = regexp.MustCompile(`\s+`)
-	reTier   = regexp.MustCompile(`(?i)(?:^|[^\d.])(\d{1,2})\s*x(?:team|plus|pro|[\s｜|/，,、~\p{Han}]|$)`)
-	reScript = regexp.MustCompile(`(?is)<script[^>]*type="application/json"[^>]*>(.*?)</script>`)
+	reSpaces      = regexp.MustCompile(`\s+`)
+	reTier        = regexp.MustCompile(`(?i)(?:^|[^\d.])(\d{1,2})\s*x(?:team|plus|pro|[\s｜|/，,、~\p{Han}]|$)`)
+	reScript      = regexp.MustCompile(`(?is)<script[^>]*type="application/json"[^>]*>(.*?)</script>`)
+	reSuspectBait = regexp.MustCompile(`(?i)补差价|专拍|拍前联系|改价|运费链接|测试链接|测试商品|优惠码|折扣码|8折优惠|7折优惠|仅咨询|联系客服下单|1元链接|定金|押金`)
+	reHTMLTags    = regexp.MustCompile(`<[^>]+>`)
+	reTGTitle     = regexp.MustCompile(`(?is)tgme_channel_info_header_title[^>]*><span[^>]*>(.*?)</span>`)
+	reTGSubs      = regexp.MustCompile(`(?is)tgme_channel_info_counter[^>]*><span[^>]*>(.*?)</span>`)
+	reTGMsgs      = regexp.MustCompile(`(?is)tgme_widget_message_text[^>]*>(.*?)</div>`)
 )
+
+func IsValidProductURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	host := strings.ToLower(u.Host)
+	if host == "" || !strings.Contains(host, ".") {
+		return false
+	}
+	return (len(u.Path) > 1 && u.Path != "/") || len(u.RawQuery) > 0
+}
+
+func IsSuspectBait(title string) bool {
+	return reSuspectBait.MatchString(title)
+}
 
 func Tidy(s string) string {
 	return strings.TrimSpace(reSpaces.ReplaceAllString(s, " "))
@@ -472,7 +502,7 @@ func makeOffer(source, title string, priceAny, stockAny any, shop, rawURL, updat
 	cleanTitle := Tidy(title)
 	price, ok := numVal(priceAny)
 	link := NormalizeURL(rawURL)
-	if cleanTitle == "" || !ok || link == "" {
+	if cleanTitle == "" || !ok || link == "" || price <= 0 || price > 50000 || !IsValidProductURL(link) {
 		return Offer{}, false
 	}
 	updStr, updTs := ParseTimestamp(updated)
@@ -501,6 +531,7 @@ func makeOffer(source, title string, priceAny, stockAny any, shop, rawURL, updat
 		InStock:   inStock,
 		Tier:      TierOf(cleanTitle),
 		Business:  isBiz,
+		Suspect:   IsSuspectBait(cleanTitle),
 	}, true
 }
 
@@ -540,7 +571,8 @@ func (e *Engine) httpGet(rawURL string) (body []byte, throttled bool, cooldown i
 		return nil, true, rem, ""
 	}
 	minGap := 1500 * time.Millisecond
-	if strings.Contains(host, "cardnav") || strings.Contains(host, "priceai") {
+	if strings.Contains(host, "cardnav") || strings.Contains(host, "priceai") ||
+		strings.Contains(host, "lowb") || strings.Contains(host, "shukaplanet") || host == "t.me" {
 		minGap = 2000 * time.Millisecond
 	}
 
@@ -929,6 +961,266 @@ func (e *Engine) fetchPriceai(query string, force bool) ([]Offer, bool, int, str
 	return filterPriceai(snap.Products, genAt, query), false, 0, ""
 }
 
+func (e *Engine) fetchLowb(query string, maxPages int) ([]Offer, bool, int, string) {
+	capped := maxPages
+	if capped > 2 {
+		capped = 2
+	}
+	needles := strings.Fields(strings.ToLower(query))
+	var out []Offer
+	for page := 1; page <= capped; page++ {
+		if page > 1 {
+			time.Sleep(2 * time.Second)
+		}
+		u := fmt.Sprintf("https://lowb.cc/api/v1/public/products?q=%s&page=%d&page_size=60", url.QueryEscape(query), page)
+		data, th, cd, errMsg := e.httpGet(u)
+		if th || errMsg != "" {
+			return out, th, cd, errMsg
+		}
+		var root map[string]any
+		if json.Unmarshal(data, &root) != nil {
+			if page == 1 {
+				return out, false, 0, "返回非 JSON 数据"
+			}
+			break
+		}
+		if items, ok := root["items"].([]any); ok {
+			for _, raw := range items {
+				it, ok := raw.(map[string]any)
+				if !ok {
+					continue
+				}
+				if av := strVal(it["availability"]); av != "" && av != "active" {
+					continue
+				}
+				name := strVal(it["name"])
+				cat := strVal(it["category_name"])
+				hay := strings.ToLower(name + " " + cat)
+				relevant := len(needles) == 0
+				for _, n := range needles {
+					if strings.Contains(hay, n) {
+						relevant = true
+						break
+					}
+				}
+				if !relevant {
+					continue
+				}
+				sv, hasStock := numVal(it["stock_count"])
+				inStock := strVal(it["stock_status"]) == "available" || (hasStock && sv > 0)
+				if made, ok := makeOffer("lowb", name, it["price"], it["stock_count"],
+					strVal(it["shop_name"]), strVal(it["product_url"]), strVal(it["last_synced_at"]),
+					cat, inStock); ok {
+					made.Delivery = strVal(it["delivery_type"])
+					out = append(out, made)
+				}
+			}
+		}
+		tp, _ := numVal(root["total_pages"])
+		if int(tp) <= page {
+			break
+		}
+	}
+	return out, false, 0, ""
+}
+
+func filterShuka(items []map[string]any, query string) []Offer {
+	needles := strings.Fields(strings.ToLower(query))
+	if len(needles) == 0 {
+		return nil
+	}
+	var out []Offer
+	for _, it := range items {
+		title := strVal(it["title"])
+		variant := strVal(it["variant"])
+		delivery := strVal(it["delivery"])
+		hay := strings.ToLower(title + " " + variant + " " + delivery)
+		matched := true
+		for _, n := range needles {
+			if !strings.Contains(hay, n) {
+				matched = false
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		sv, hasStock := numVal(it["stock"])
+		inStock := !hasStock || sv > 0
+		if made, ok := makeOffer("shuka", title, it["price"], it["stock"],
+			strVal(it["shop"]), strVal(it["url"]), strVal(it["refreshed"]), variant, inStock); ok {
+			made.Warranty = strVal(it["warranty"])
+			made.Delivery = delivery
+			out = append(out, made)
+		}
+	}
+	return out
+}
+
+func (e *Engine) fetchShuka(query string, force bool) ([]Offer, bool, int, string) {
+	if !force {
+		e.cacheMu.Lock()
+		if !e.shukaAt.IsZero() && time.Since(e.shukaAt) < priceaiSnapshotTTL {
+			items := e.shukaItems
+			e.cacheMu.Unlock()
+			return filterShuka(items, query), false, 0, ""
+		}
+		e.cacheMu.Unlock()
+	}
+	data, th, cd, errMsg := e.httpGet("https://shukaplanet.com/api/prices.json")
+	if th || errMsg != "" {
+		return nil, th, cd, errMsg
+	}
+	var root struct {
+		Items []map[string]any `json:"items"`
+	}
+	if json.Unmarshal(data, &root) != nil || root.Items == nil {
+		return nil, false, 0, "数卡星球 JSON 格式异常"
+	}
+	e.cacheMu.Lock()
+	e.shukaAt = time.Now()
+	e.shukaItems = root.Items
+	e.cacheMu.Unlock()
+	return filterShuka(root.Items, query), false, 0, ""
+}
+
+func (e *Engine) FetchChannels(kind string, force bool) map[string]any {
+	if kind == "relays" {
+		if !force {
+			e.cacheMu.Lock()
+			if !e.relaysAt.IsZero() && time.Since(e.relaysAt) < 5*time.Minute && e.relaysCache != nil {
+				res := e.relaysCache
+				e.cacheMu.Unlock()
+				return res
+			}
+			e.cacheMu.Unlock()
+		}
+		data, _, _, errMsg := e.httpGet("https://lowb.cc/api/v1/public/relays?online_only=true&page=1&page_size=100")
+		if errMsg != "" || len(data) == 0 {
+			return map[string]any{"ok": false, "type": "relays", "items": []any{}, "error": errMsg}
+		}
+		var root map[string]any
+		_ = json.Unmarshal(data, &root)
+		rawItems, _ := root["items"].([]any)
+		var clean []map[string]any
+		for _, r := range rawItems {
+			it, ok := r.(map[string]any)
+			if !ok {
+				continue
+			}
+			u := strVal(it["url"])
+			if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+				continue
+			}
+			if online, _ := it["online"].(bool); !online {
+				continue
+			}
+			lat, _ := numVal(it["latency_ms"])
+			up, _ := numVal(it["uptime_30d_pct"])
+			reg, _ := it["register_enabled"].(bool)
+			clean = append(clean, map[string]any{
+				"id": it["id"], "name": Tidy(strVal(it["name"])), "url": u,
+				"hostname": strVal(it["hostname"]), "system": strVal(it["system_label"]),
+				"latency_ms": int(lat), "uptime_30d": up, "register_enabled": reg,
+				"tags": it["tags"],
+			})
+		}
+		res := map[string]any{"ok": true, "type": "relays", "total": len(clean), "items": clean}
+		e.cacheMu.Lock()
+		e.relaysAt = time.Now()
+		e.relaysCache = res
+		e.cacheMu.Unlock()
+		return res
+	}
+
+	if !force {
+		e.cacheMu.Lock()
+		if !e.suppliersAt.IsZero() && time.Since(e.suppliersAt) < 5*time.Minute && e.suppliersCache != nil {
+			res := e.suppliersCache
+			e.cacheMu.Unlock()
+			return res
+		}
+		e.cacheMu.Unlock()
+	}
+	data, _, _, errMsg := e.httpGet("https://lowb.cc/api/v1/public/suppliers?page=1&page_size=100")
+	if errMsg != "" || len(data) == 0 {
+		return map[string]any{"ok": false, "type": "tg", "items": []any{}, "error": errMsg}
+	}
+	var root map[string]any
+	_ = json.Unmarshal(data, &root)
+	rawItems, _ := root["items"].([]any)
+	var clean []map[string]any
+	for _, r := range rawItems {
+		it, ok := r.(map[string]any)
+		if !ok {
+			continue
+		}
+		u := strVal(it["url"])
+		if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+			continue
+		}
+		ls, ts := ParseTimestamp(strVal(it["last_seen_at"]))
+		m30, _ := numVal(it["mention_count_30d"])
+		clean = append(clean, map[string]any{
+			"id": it["id"], "name": Tidy(strVal(it["name"])), "url": u,
+			"hostname": strVal(it["hostname"]), "platform": strVal(it["platform"]),
+			"tags": it["tags"], "mentions_30d": int(m30),
+			"last_seen": ls, "last_seen_ts": ts,
+		})
+	}
+	res := map[string]any{"ok": true, "type": "tg", "total": len(clean), "items": clean}
+	e.cacheMu.Lock()
+	e.suppliersAt = time.Now()
+	e.suppliersCache = res
+	e.cacheMu.Unlock()
+	return res
+}
+
+func (e *Engine) VerifyTelegramChannel(rawURL string) map[string]any {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (strings.ToLower(u.Host) != "t.me" && strings.ToLower(u.Host) != "telegram.me") {
+		return map[string]any{"ok": false, "url": rawURL, "error": "仅支持 t.me 公开频道核验"}
+	}
+	handle := strings.TrimPrefix(strings.Trim(u.Path, "/"), "s/")
+	if handle == "" || strings.HasPrefix(handle, "+") || strings.Contains(handle, "/") {
+		return map[string]any{"ok": false, "url": rawURL, "error": "私有邀请链接或机器人暂不支持网页预览"}
+	}
+	data, _, _, errMsg := e.httpGet("https://t.me/s/" + handle)
+	if errMsg != "" || len(data) == 0 {
+		return map[string]any{"ok": false, "url": rawURL, "error": errMsg}
+	}
+	html := string(data)
+	title := ""
+	if m := reTGTitle.FindStringSubmatch(html); len(m) >= 2 {
+		title = Tidy(reHTMLTags.ReplaceAllString(m[1], " "))
+	}
+	subs := ""
+	if m := reTGSubs.FindStringSubmatch(html); len(m) >= 2 {
+		subs = Tidy(m[1])
+	}
+	ms := reTGMsgs.FindAllStringSubmatch(html, -1)
+	var snippets []string
+	for i := len(ms) - 1; i >= 0 && len(snippets) < 2; i-- {
+		plain := Tidy(reHTMLTags.ReplaceAllString(ms[i][1], " "))
+		runes := []rune(plain)
+		if len(runes) > 180 {
+			plain = string(runes[:180]) + "…"
+		}
+		if plain != "" {
+			snippets = append(snippets, plain)
+		}
+	}
+	alive := title != "" || len(snippets) > 0
+	errOut := ""
+	if !alive {
+		errOut = "该频道未开启公开预览或已失效/私密"
+	}
+	return map[string]any{
+		"ok": alive, "url": rawURL, "alive": alive, "title": title,
+		"subscribers": subs, "recent_messages": snippets, "error": errOut,
+	}
+}
+
 // ── 最新时间戳优先合并 ──
 
 func MergeOffers(all []Offer) []Offer {
@@ -990,6 +1282,13 @@ func MergeOffers(all []Offer) []Offer {
 		winner.AltMinPrice = minP
 		winner.AltMaxPrice = maxP
 		winner.Business = winner.Business || loser.Business
+		winner.Suspect = winner.Suspect || loser.Suspect
+		if winner.Warranty == "" && loser.Warranty != "" {
+			winner.Warranty = loser.Warranty
+		}
+		if winner.Delivery == "" && loser.Delivery != "" {
+			winner.Delivery = loser.Delivery
+		}
 		if loser.Tier > winner.Tier {
 			winner.Tier = loser.Tier
 		}
@@ -1107,9 +1406,11 @@ func (e *Engine) SearchAll(query string, force bool) map[string]any {
 	}
 	runSrc("cardnav", func() ([]Offer, bool, int, string) { return e.fetchCardnav(query, cardPages) })
 	runSrc("ldxp", func() ([]Offer, bool, int, string) { return e.fetchLdxp(query, maxP) })
+	runSrc("lowb", func() ([]Offer, bool, int, string) { return e.fetchLowb(query, maxP) })
 	runSrc("aiprobe", func() ([]Offer, bool, int, string) { return e.fetchAiprobe(query, maxP) })
 	runSrc("business", func() ([]Offer, bool, int, string) { return e.fetchBusiness(force) })
 	runSrc("priceai", func() ([]Offer, bool, int, string) { return e.fetchPriceai(query, force) })
+	runSrc("shuka", func() ([]Offer, bool, int, string) { return e.fetchShuka(query, force) })
 
 	wg.Wait()
 
