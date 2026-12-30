@@ -911,8 +911,8 @@ export default function App() {
           </div>
         </header>
 
-        {/* 中部工作区（固定 KPI + 筛选栏 + 弹性全高虚拟滚动表 / 或多渠道目录视图） */}
-        <main className="mx-auto flex min-h-0 w-full max-w-[1360px] flex-1 flex-col gap-3 px-5 py-3.5 z-10">
+        {/* 中部工作区（紧凑 KPI 条 + 首页行情脉冲 + 筛选栏 + 弹性全高虚拟滚动表） */}
+        <main className="mx-auto flex min-h-0 w-full max-w-[1360px] flex-1 flex-col gap-2.5 px-5 py-2.5 z-10">
           {viewIdx === 1 ? (
             <MarketTrendsView
               onJumpSearch={(kw) => {
@@ -934,141 +934,141 @@ export default function App() {
             />
           ) : (
             <>
-          {/* Bento KPI 行 */}
-          <div className="grid shrink-0 grid-cols-12 gap-3">
-            <div className="bento-card col-span-3 rounded-2xl p-3 flex flex-col justify-between">
-              <div className="flex items-center justify-between text-[11.5px] text-[var(--muted)]">
-                <span className="flex items-center gap-1">
-                  <Tag className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  当前筛选最低价
-                </span>
-                {stats.lowest?.verified && <Badge variant="emerald">实核</Badge>}
-              </div>
+          {/* 紧凑单行 KPI & 数据源状态条（省出 ~80px 垂直空间给商品表） */}
+          <div className="bento-card shrink-0 rounded-xl px-3.5 py-2 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            {/* 最低价 */}
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="inline-flex items-center gap-1 text-[11.5px] text-[var(--muted)]">
+                <Tag className="h-3.5 w-3.5 text-[var(--accent)]" />
+                最低
+              </span>
               {stats.lowest ? (
-                <div className="mt-1 flex items-baseline justify-between gap-2">
-                  <div className="text-[21px] font-bold tracking-tight">
+                <>
+                  <span className="text-[16px] font-bold tracking-tight tabular-nums leading-none">
                     <NumberTicker
                       value={effectivePrice(stats.lowest)}
                       decimals={Number.isInteger(effectivePrice(stats.lowest)) ? 0 : 2}
                       prefix="¥"
                     />
-                  </div>
+                  </span>
+                  {stats.lowest.verified && <Badge variant="emerald">实核</Badge>}
                   <button
                     type="button"
                     onClick={() => handleInspect(stats.lowest!)}
-                    className="inline-flex items-center gap-0.5 text-[11.5px] text-[var(--accent)] hover:underline truncate max-w-[140px] cursor-pointer"
+                    className="inline-flex items-center gap-0.5 text-[11.5px] text-[var(--accent)] hover:underline truncate max-w-[116px] cursor-pointer"
                     title={stats.lowest.shop || stats.lowest.title}
                   >
-                    <span className="truncate">{stats.lowest.shop || '查看详情'}</span>
+                    <span className="truncate">{stats.lowest.shop || '详情'}</span>
                     <ArrowUpRight className="h-3 w-3 shrink-0" />
                   </button>
-                </div>
+                </>
               ) : (
-                <div className="mt-1 text-[18px] font-semibold text-[var(--muted)]">—</div>
+                <span className="text-[14px] font-semibold text-[var(--muted)]">—</span>
               )}
             </div>
 
-            <div className="bento-card col-span-3 rounded-2xl p-3 flex flex-col justify-between">
-              <div className="flex items-center justify-between text-[11.5px] text-[var(--muted)]">
-                <span className="flex items-center gap-1">
-                  <Layers className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  匹配结果
+            <span className="h-3.5 w-px bg-[var(--border)] shrink-0" aria-hidden="true" />
+
+            {/* 匹配结果 */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Layers className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span className="text-[15px] font-bold tracking-tight tabular-nums leading-none">
+                <NumberTicker value={filtered.length} />
+              </span>
+              <span className="text-[11.5px] text-[var(--muted)] tabular-nums">
+                / {items.length}
+              </span>
+              {fromCache && (
+                <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                  缓存
+                </Badge>
+              )}
+              {fetchedAt && (
+                <span className="text-[11px] text-[var(--muted)] tabular-nums hidden xl:inline">
+                  {fetchedAt.slice(11, 19)}
                 </span>
-                {fromCache && <Badge variant="outline">3分缓存</Badge>}
-              </div>
-              <div className="mt-1 flex items-baseline justify-between gap-2">
-                <div className="flex items-baseline gap-1.5">
-                  <span className="text-[21px] font-bold tracking-tight">
-                    <NumberTicker value={filtered.length} />
-                  </span>
-                  <span className="text-[12px] text-[var(--muted)]">/ {items.length} 去重</span>
-                </div>
-                {fetchedAt && (
-                  <span className="text-[11px] text-[var(--muted)] tabular-nums">
-                    {fetchedAt.slice(11, 19)}
-                  </span>
-                )}
-              </div>
+              )}
             </div>
 
-            <div className="bento-card col-span-2 rounded-2xl p-3 flex flex-col justify-between">
-              <div className="flex items-center gap-1 text-[11.5px] text-[var(--muted)]">
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                新鲜度 / 实核
-              </div>
-              <div className="mt-1 flex items-baseline gap-2">
-                <span className="text-[21px] font-bold tracking-tight">
-                  <NumberTicker value={stats.freshPct} suffix="%" />
-                </span>
-                <span className="text-[11.5px] text-[var(--muted)] truncate">
-                  实核 {stats.verifiedCount}
-                  {stats.diffCount > 0 ? ` · 纠偏 ${stats.diffCount}` : ''}
-                </span>
-              </div>
+            <span className="h-3.5 w-px bg-[var(--border)] shrink-0" aria-hidden="true" />
+
+            {/* 新鲜度 / 实核 */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+              <span className="text-[11.5px] text-[var(--muted)]">新鲜</span>
+              <span className="text-[14px] font-bold tabular-nums leading-none">
+                <NumberTicker value={stats.freshPct} suffix="%" />
+              </span>
+              <span className="text-[11px] text-[var(--muted)] tabular-nums">
+                · 实核 {stats.verifiedCount}
+                {stats.diffCount > 0 ? ` / 纠偏 ${stats.diffCount}` : ''}
+              </span>
             </div>
 
-            <div className="bento-card col-span-4 rounded-2xl p-3 flex flex-col justify-between">
-              <div className="flex items-center justify-between text-[11.5px] text-[var(--muted)] mb-1">
-                <span>数据源状态（点击按源筛选）</span>
-                {sourceFilter && (
-                  <button
-                    type="button"
-                    onClick={() => setSourceFilter('')}
-                    className="inline-flex items-center gap-0.5 text-[11px] text-[var(--accent)] hover:underline cursor-pointer"
-                  >
-                    清除 {sourceDisplayName(sourceFilter)}
-                    <X className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {sourceEntries.length === 0 ? (
-                  <span className="text-[12px] text-[var(--muted)]">等待抓取…</span>
-                ) : (
-                  sourceEntries.map(([name, s]) => {
-                    const isBiz = name === 'business';
-                    const active = isBiz ? businessOnly : sourceFilter === name;
-                    const dur = fmtMs(s.ms);
-                    const tone = s.throttled
-                      ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/25'
-                      : !s.ok
-                        ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/25'
-                        : 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/20';
+            {/* 右侧：紧凑数据源健康指示灯 */}
+            <div className="ml-auto flex items-center gap-1 overflow-x-auto min-w-0">
+              {sourceEntries.length === 0 ? (
+                <span className="text-[11.5px] text-[var(--muted)]">等待抓取…</span>
+              ) : (
+                sourceEntries.map(([name, s]) => {
+                  const isBiz = name === 'business';
+                  const active = isBiz ? businessOnly : sourceFilter === name;
+                  const dur = fmtMs(s.ms);
+                  const disp = sourceDisplayName(name);
+                  const tone = s.throttled
+                    ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/25'
+                    : !s.ok
+                      ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/25'
+                      : 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/20';
 
-                    const disp = sourceDisplayName(name);
-                    const label = s.throttled
-                      ? `${disp} 冷却${s.cooldown ? Math.max(1, Math.ceil(s.cooldown / 60)) + 'm' : ''}`
-                      : !s.ok
-                        ? `${disp} ${s.error || '异常'}`
-                        : `${disp} ${s.count}${dur ? ' · ' + dur : ''}`;
+                  const shortLabel = s.throttled
+                    ? `${disp} 冷却`
+                    : !s.ok
+                      ? `${disp} 异常`
+                      : `${disp} ${s.count}`;
 
-                    return (
-                      <button
-                        key={name}
-                        type="button"
-                        title={s.error || `${name}（${s.count} 条）`}
-                        onClick={() => {
-                          if (isBiz) setBusinessOnly((v) => !v);
-                          else setSourceFilter((prev) => (prev === name ? '' : name));
-                        }}
+                  const tip = s.throttled
+                    ? `${disp}：冷却中（余 ${s.cooldown ? Math.max(1, Math.ceil(s.cooldown / 60)) : 1} 分钟）`
+                    : !s.ok
+                      ? `${disp}：${s.error || '采集异常'}`
+                      : `${disp}：${s.count} 条${dur ? ` · 耗时 ${dur}` : ''}（点击筛选）`;
+
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      title={tip}
+                      onClick={() => {
+                        if (isBiz) setBusinessOnly((v) => !v);
+                        else setSourceFilter((prev) => (prev === name ? '' : name));
+                      }}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium transition-all cursor-pointer shrink-0 tabular-nums',
+                        tone,
+                        active && 'ring-1.5 ring-[var(--accent)]/60'
+                      )}
+                    >
+                      <span
                         className={cn(
-                          'inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11.5px] font-medium transition-all cursor-pointer',
-                          tone,
-                          active && 'ring-2 ring-[var(--accent)]/50'
+                          'h-1.5 w-1.5 rounded-full',
+                          s.throttled ? 'bg-amber-500' : !s.ok ? 'bg-rose-500' : 'bg-emerald-500'
                         )}
-                      >
-                        <span
-                          className={cn(
-                            'h-1.5 w-1.5 rounded-full',
-                            s.throttled ? 'bg-amber-500' : !s.ok ? 'bg-rose-500' : 'bg-emerald-500'
-                          )}
-                        />
-                        {label}
-                      </button>
-                    );
-                  })
-                )}
-              </div>
+                      />
+                      {shortLabel}
+                    </button>
+                  );
+                })
+              )}
+              {sourceFilter && (
+                <button
+                  type="button"
+                  onClick={() => setSourceFilter('')}
+                  title={`清除「${sourceDisplayName(sourceFilter)}」筛选`}
+                  className="inline-flex items-center rounded-md p-0.5 text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] cursor-pointer shrink-0"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           </div>
 
