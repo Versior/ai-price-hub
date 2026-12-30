@@ -30,6 +30,7 @@ import type {
 interface HomeMarketPulseProps {
   activeQuery: string;
   tier: number;
+  channelLabel?: string;
   subQuery: string;
   items: OfferItem[];
   loading: boolean;
@@ -174,6 +175,7 @@ function matchesSearchFilter(
 export const HomeMarketPulse = React.memo(function HomeMarketPulse({
   activeQuery,
   tier,
+  channelLabel,
   subQuery,
   items,
   loading,
@@ -234,9 +236,12 @@ export const HomeMarketPulse = React.memo(function HomeMarketPulse({
     [activeQuery, tier, categories]
   );
 
-  // 当未命中精确分类或带有细分倍率/二次过滤时默认展示当前搜索的价格分布图；纯大类词默认展示 30 天走势
+  // 当未命中精确分类或带有渠道/细分倍率/二次过滤时默认展示当前搜索的价格分布图；纯大类词默认展示 30 天走势
   const hasNarrowFilter =
-    tier > 0 || subQuery.trim().length > 0 || /\b\d+x\b/i.test(activeQuery);
+    tier > 0 ||
+    Boolean(channelLabel) ||
+    subQuery.trim().length > 0 ||
+    /\b\d+x\b/i.test(activeQuery);
   React.useEffect(() => {
     if (!matchedCategory) {
       setChartMode('dist');
@@ -330,10 +335,11 @@ export const HomeMarketPulse = React.memo(function HomeMarketPulse({
 
   const searchLabel = React.useMemo(() => {
     const parts = [activeQuery.trim() || '全部'];
+    if (channelLabel) parts.push(channelLabel);
     if (tier > 0) parts.push(`${tier}x`);
     if (subQuery.trim()) parts.push(subQuery.trim());
     return parts.join(' · ');
-  }, [activeQuery, tier, subQuery]);
+  }, [activeQuery, channelLabel, tier, subQuery]);
 
   const openDrop = async (entry: { ev: MarketChangeEvent; localOffer?: OfferItem }) => {
     if (entry.localOffer) {

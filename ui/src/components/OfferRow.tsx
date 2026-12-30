@@ -21,6 +21,7 @@ import {
   hasSourceSpread,
   hostFromURL,
   safeHttpURL,
+  sourceDisplayName,
 } from '@/lib/utils';
 import type { DensityMode, FavoriteRecord, OfferItem } from '@/types';
 
@@ -208,8 +209,15 @@ export const OfferRow = React.memo(function OfferRow({
           {r.title}
         </button>
         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--muted)]">
-          <span className="rounded bg-slate-500/8 px-1.5 py-0.2 font-mono text-[10.5px]">
-            {r.source}
+          <span
+            className="rounded bg-slate-500/8 px-1.5 py-0.2 text-[10.5px] font-medium"
+            title={
+              r.sources?.length
+                ? `采集渠道：${r.sources.map(sourceDisplayName).join(' / ')}`
+                : `采集渠道：${sourceDisplayName(r.source)}`
+            }
+          >
+            {sourceDisplayName(r.source)}
           </span>
           {host && <span className="font-mono text-[10.5px]">{host}</span>}
           {r.min_qty && r.min_qty > 1 && (

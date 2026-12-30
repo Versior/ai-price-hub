@@ -14,6 +14,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Send,
   Settings2,
   ShieldAlert,
   ShieldCheck,
@@ -80,6 +81,8 @@ import {
   fmtMs,
   getFreshness,
   hostFromURL,
+  isTgOffer,
+  sourceDisplayName,
 } from '@/lib/utils';
 import type {
   AppSettings,
@@ -106,7 +109,8 @@ const TIER_OPTIONS = [
   { label: '10x', value: 10 },
   { label: '20x', value: 20 },
 ];
-const SOURCE_ORDER = ['ldxp', 'lowb', 'priceai', 'shuka', 'cardnav', 'aiprobe', 'business'];
+const SOURCE_ORDER = ['ldxp', 'lowb', 'shuka', 'priceai', 'cardnav', 'aiprobe', 'business'];
+const CHANNEL_FILTER_KEYS = ['ldxp', 'tg', 'lowb', 'shuka', 'priceai', 'cardnav', 'aiprobe'] as const;
 const VIEW_TABS = ['卡网比价', '行情趋势', 'TG / 货源', 'API 中转'];
 
 export default function App() {
@@ -202,7 +206,11 @@ export default function App() {
     setFromCache(!!payload.cached);
     if (payload.shield) setShield(payload.shield);
     setNowSec(Math.floor(Date.now() / 1000));
-    setSourceFilter((prev) => (prev && !list.some((r) => r.source === prev) ? '' : prev));
+    setSourceFilter((prev) => {
+      if (!prev) return '';
+      if (prev === 'tg') return list.some((r) => isTgOffer(r)) ? prev : '';
+      return list.some((r) => r.source === prev || (r.sources || []).includes(prev)) ? prev : '';
+    });
     setPriceHistory((prev) => recordPricePoints(prev, list));
     scrollParentRef.current?.scrollTo({ top: 0 });
     document.body.dataset.ready = '1';
@@ -309,21 +317,15 @@ export default function App() {
 
   const selectedTier = TIER_OPTIONS[deferredTierIdx]?.value ?? 0;
 
-  const filtered = React.useMemo(() => {
+  // 先按除「渠道」外的全部条件过滤，用于精确统计各渠道实时商品数
+  const filteredBase = React.useMemo(() => {
     const lo = parseFloat(deferredPmin);
     const hi = parseFloat(deferredPmax);
     const subTokens = deferredSub.trim().toLowerCase().split(/\s+/).filter(Boolean);
 
-    const out = items.filter((r) => {
+    return items.filter((r) => {
       if (deferredHideGone && r.listed === false) return false;
       if (selectedTier && r.tier !== selectedTier) return false;
-      if (
-        deferredSource &&
-        r.source !== deferredSource &&
-        !(r.sources || []).includes(deferredSource)
-      ) {
-        return false;
-      }
       if (deferredOnlyFavs && !favorites[r.url.toLowerCase()]) return false;
       if (deferredOnlyStock && !r.in_stock) return false;
       if (deferredBusiness && !r.business) return false;
@@ -347,6 +349,53 @@ export default function App() {
       }
       return true;
     });
+  }, [
+    items,
+    favorites,
+    deferredHideGone,
+    selectedTier,
+    deferredOnlyFavs,
+    deferredOnlyStock,
+    deferredBusiness,
+    deferredDropWeb,
+    deferredDropSuspect,
+    deferredOnlyLong,
+    deferredOnlyFresh,
+    deferredPmin,
+    deferredPmax,
+    deferredSub,
+    nowSec,
+  ]);
+
+  // 各渠道（链动 / TG 渠道 / LowB / 数卡 / PriceAI / CardNav / AIProbe）在当前筛选下的实时件数
+  const channelCounts = React.useMemo(() => {
+    const counts: Record<string, number> = {
+      all: filteredBase.length,
+      tg: 0,
+    };
+    for (const k of CHANNEL_FILTER_KEYS) {
+      if (k !== 'tg') counts[k] = 0;
+    }
+    for (const r of filteredBase) {
+      if (isTgOffer(r)) counts.tg += 1;
+      const srcs = r.sources?.length ? r.sources : [r.source];
+      const seen = new Set<string>();
+      for (const s of srcs) {
+        if (seen.has(s)) continue;
+        seen.add(s);
+        counts[s] = (counts[s] || 0) + 1;
+      }
+    }
+    return counts;
+  }, [filteredBase]);
+
+  const filtered = React.useMemo(() => {
+    const out = deferredSource
+      ? filteredBase.filter((r) => {
+          if (deferredSource === 'tg') return isTgOffer(r);
+          return r.source === deferredSource || (r.sources || []).includes(deferredSource);
+        })
+      : [...filteredBase];
 
     out.sort((a, b) => {
       const pa = effectivePrice(a);
@@ -369,25 +418,7 @@ export default function App() {
       return pa - pb;
     });
     return out;
-  }, [
-    items,
-    favorites,
-    deferredHideGone,
-    selectedTier,
-    deferredSource,
-    deferredOnlyFavs,
-    deferredOnlyStock,
-    deferredBusiness,
-    deferredDropWeb,
-    deferredDropSuspect,
-    deferredOnlyLong,
-    deferredOnlyFresh,
-    deferredPmin,
-    deferredPmax,
-    deferredSub,
-    deferredSort,
-    nowSec,
-  ]);
+  }, [filteredBase, deferredSource, deferredSort]);
 
   // 切换过滤条件时自动回到列表顶部
   React.useEffect(() => {
@@ -985,7 +1016,7 @@ export default function App() {
                     onClick={() => setSourceFilter('')}
                     className="inline-flex items-center gap-0.5 text-[11px] text-[var(--accent)] hover:underline cursor-pointer"
                   >
-                    清除 {sourceFilter}
+                    清除 {sourceDisplayName(sourceFilter)}
                     <X className="h-3 w-3" />
                   </button>
                 )}
@@ -1004,11 +1035,12 @@ export default function App() {
                         ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/25'
                         : 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/20';
 
+                    const disp = sourceDisplayName(name);
                     const label = s.throttled
-                      ? `${name} 冷却${s.cooldown ? Math.max(1, Math.ceil(s.cooldown / 60)) + 'm' : ''}`
+                      ? `${disp} 冷却${s.cooldown ? Math.max(1, Math.ceil(s.cooldown / 60)) + 'm' : ''}`
                       : !s.ok
-                        ? `${name} ${s.error || '异常'}`
-                        : `${name} ${s.count}${dur ? ' · ' + dur : ''}`;
+                        ? `${disp} ${s.error || '异常'}`
+                        : `${disp} ${s.count}${dur ? ' · ' + dur : ''}`;
 
                     return (
                       <button
@@ -1044,6 +1076,7 @@ export default function App() {
           <HomeMarketPulse
             activeQuery={committedQuery}
             tier={selectedTier}
+            channelLabel={deferredSource ? sourceDisplayName(deferredSource) : ''}
             subQuery={deferredSub}
             items={filtered}
             loading={loading}
@@ -1051,8 +1084,91 @@ export default function App() {
             onOpenFullTrends={() => setViewIdx(1)}
           />
 
-          {/* 零卡顿筛选工具栏（GPU LiquidSegmented + Radix Switch/Select） */}
+          {/* 零卡顿筛选工具栏（渠道直选 + GPU LiquidSegmented + Radix Switch/Select） */}
           <div className="bento-card shrink-0 rounded-2xl px-3.5 py-2.5 space-y-2">
+            {/* 渠道快捷筛选行：分开 链动 / TG 渠道 / LowB / 数卡 / PriceAI / CardNav / AIProbe */}
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border)] pb-2">
+              <span className="text-[12px] font-medium text-[var(--muted)] mr-1 shrink-0">渠道</span>
+              <button
+                type="button"
+                onClick={() => setSourceFilter('')}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer',
+                  !sourceFilter
+                    ? 'border-[var(--accent)]/45 bg-[var(--accent)] text-white shadow-2xs'
+                    : 'border-[var(--border)] bg-[var(--surface-solid)] text-[var(--ink-secondary)] hover:border-[var(--accent)]/35 hover:text-[var(--ink)]'
+                )}
+              >
+                <span>全部渠道</span>
+                <span
+                  className={cn(
+                    'text-[10.5px] tabular-nums',
+                    !sourceFilter ? 'text-white/85' : 'text-[var(--muted)]'
+                  )}
+                >
+                  {channelCounts.all}
+                </span>
+              </button>
+
+              {CHANNEL_FILTER_KEYS.map((key) => {
+                const cnt = channelCounts[key] || 0;
+                const active = sourceFilter === key;
+                const isTg = key === 'tg';
+                const label = sourceDisplayName(key);
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    disabled={cnt === 0 && !active}
+                    onClick={() => setSourceFilter((prev) => (prev === key ? '' : key))}
+                    title={
+                      isTg
+                        ? '筛选附带 Telegram 客服/频道或 t.me 直连的商品'
+                        : `仅查看来自「${label}」(${key}) 渠道的商品`
+                    }
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors',
+                      cnt === 0 && !active
+                        ? 'border-transparent bg-slate-500/5 text-[var(--muted)]/55 cursor-not-allowed'
+                        : 'cursor-pointer',
+                      active
+                        ? isTg
+                          ? 'border-sky-500/50 bg-sky-500 text-white shadow-2xs'
+                          : 'border-[var(--accent)]/45 bg-[var(--accent)] text-white shadow-2xs'
+                        : cnt > 0
+                          ? isTg
+                            ? 'border-sky-500/25 bg-sky-500/8 text-sky-700 dark:text-sky-300 hover:bg-sky-500/15'
+                            : 'border-[var(--border)] bg-[var(--surface-solid)] text-[var(--ink-secondary)] hover:border-[var(--accent)]/35 hover:text-[var(--ink)]'
+                          : ''
+                    )}
+                  >
+                    {isTg && <Send className="h-3 w-3 shrink-0" />}
+                    <span>{label}</span>
+                    <span
+                      className={cn(
+                        'text-[10.5px] tabular-nums',
+                        active ? 'text-white/85' : 'text-[var(--muted)]'
+                      )}
+                    >
+                      {cnt}
+                    </span>
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setViewIdx(2);
+                  if (suppliers.length === 0) loadChannels('tg', false);
+                }}
+                className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] text-sky-600 dark:text-sky-400 hover:bg-sky-500/10 cursor-pointer transition-colors"
+                title="查看已验证的 Telegram 频道、机器人与独立供货站目录"
+              >
+                <Send className="h-3 w-3" />
+                TG 频道 / 货源目录 →
+              </button>
+            </div>
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="flex items-center gap-2">
                 <span className="text-[12px] font-medium text-[var(--muted)]">倍率</span>

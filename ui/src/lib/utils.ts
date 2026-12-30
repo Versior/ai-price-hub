@@ -77,3 +77,25 @@ export function hasSourceSpread(item: OfferItem): boolean {
     item.alt_max_price - item.alt_min_price >= 0.5
   );
 }
+
+export const SOURCE_LABELS: Record<string, string> = {
+  ldxp: '链动',
+  tg: 'TG 渠道',
+  lowb: 'LowB',
+  shuka: '数卡',
+  priceai: 'PriceAI',
+  cardnav: 'CardNav',
+  aiprobe: 'AIProbe',
+  business: 'Business',
+};
+
+export function sourceDisplayName(key: string): string {
+  return SOURCE_LABELS[key] || key;
+}
+
+export function isTgOffer(item: Pick<OfferItem, 'telegram' | 'shop_host' | 'url'>): boolean {
+  if (item.telegram && item.telegram.trim().length > 0) return true;
+  const host = (item.shop_host || '').toLowerCase();
+  if (host === 't.me' || host === 'telegram.me' || host.endsWith('.t.me')) return true;
+  return /^https?:\/\/(t\.me|telegram\.me)\//i.test(item.url);
+}
