@@ -1,0 +1,113 @@
+name: Build & Release (macOS + Windows)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ui:
+    name: Build Shared Frontend (Singlefile)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Install & Build UI
+        working-directory: ui
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontend-singlefile
+          path: resources/index.html
+
+  build-macos:
+    name: Build macOS (.app + .dmg)
+    needs: build-ui
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-singlefile
+          path: resources
+      - name: Build Universal macOS App & DMG
+        run: |
+          chmod +x build.sh
+          mkdir -p build dist
+          clang -fobjc-arc -O2 -Wall -Wextra -arch arm64 -arch x86_64 \
+            -mmacosx-version-min=12.0 \
+            -framework Cocoa -framework WebKit \
+            sources/main.m -o build/Hub
+          APP="AI 卡网聚合搜索.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp build/Hub "$APP/Contents/MacOS/Hub"
+          cp Info.plist "$APP/Contents/Info.plist"
+          cp resources/index.html "$APP/Contents/Resources/index.html"
+          cp resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+          codesign --force --sign - --timestamp=none "$APP" || true
+          STAGE="$(mktemp -d)"
+          ditto "$APP" "$STAGE/$APP"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname "AI Price Hub" -srcfolder "$STAGE" -ov -format UDZO dist/AI-Price-Hub-macOS-universal.dmg
+          rm -rf "$STAGE"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" dist/AI-Price-Hub-macOS-universal.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dist
+          path: dist/AI-Price-Hub-macOS-universal.*
+
+  build-windows:
+    name: Build & Test Windows (x64 WebView2)
+    needs: build-ui
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: desktop/windows/go.sum
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-singlefile
+          path: desktop/windows/assets
+      - name: Run Go Unit Tests & Build Windows GUI
+        working-directory: desktop/windows
+        shell: pwsh
+        run: |
+          go test -v ./...
+          go run github.com/akavel/rsrc@v0.10.2 -arch amd64 -ico assets/app.ico -o rsrc_windows_amd64.syso
+          New-Item -ItemType Directory -Force -Path ..\..\dist | Out-Null
+          $env:CGO_ENABLED = "0"
+          go build -trimpath -ldflags="-H=windowsgui -s -w" -o ..\..\dist\AI-Price-Hub-Windows-x64.exe .
+          Compress-Archive -Path ..\..\dist\AI-Price-Hub-Windows-x64.exe -DestinationPath ..\..\dist\AI-Price-Hub-Windows-x64.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-dist
+          path: dist/AI-Price-Hub-Windows-x64.*
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: artifacts/*

@@ -1,0 +1,23 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Build & Release artifacts
+build/
+dist/
+AI 卡网聚合搜索.app/
+*.dmg
+*.exe
+*.ips
+watchdog.m
+screenshot.png
+HANDOFF.md
+
+# Frontend dependencies & generated embed copy
+ui/node_modules/
+ui/dist/
+desktop/windows/assets/index.html
+desktop/windows/*.syso
