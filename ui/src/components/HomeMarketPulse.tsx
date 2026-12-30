@@ -34,7 +34,6 @@ interface HomeMarketPulseProps {
   subQuery: string;
   items: OfferItem[];
   loading: boolean;
-  onInspect: (item: OfferItem) => void;
   onOpenFullTrends: () => void;
 }
 
@@ -179,7 +178,6 @@ export const HomeMarketPulse = React.memo(function HomeMarketPulse({
   subQuery,
   items,
   loading,
-  onInspect,
   onOpenFullTrends,
 }: HomeMarketPulseProps) {
   const [collapsed, setCollapsed] = React.useState(false);
@@ -342,8 +340,8 @@ export const HomeMarketPulse = React.memo(function HomeMarketPulse({
   }, [activeQuery, channelLabel, tier, subQuery]);
 
   const openDrop = async (entry: { ev: MarketChangeEvent; localOffer?: OfferItem }) => {
-    if (entry.localOffer) {
-      onInspect(entry.localOffer);
+    if (entry.localOffer?.url) {
+      openExternalURL(entry.localOffer.url);
       return;
     }
     setOpeningId(entry.ev.product_id);
@@ -396,13 +394,13 @@ export const HomeMarketPulse = React.memo(function HomeMarketPulse({
     );
   }
 
-  // 30 天趋势折线图计算
+  // 30 天趋势折线图计算（更紧凑以把纵向空间留给商品表）
   const W = 460;
-  const H = 86;
+  const H = 68;
   const padL = 40;
   const padR = 10;
-  const padT = 8;
-  const padB = 18;
+  const padT = 6;
+  const padB = 16;
   const validTrend = trendPoints.filter((p) => p.min_price > 0);
   const allVals = validTrend.flatMap((p) =>
     [p.min_price, p.p25_price ?? p.min_price, p.median_price ?? p.min_price].filter((v) => v > 0)
@@ -427,9 +425,9 @@ export const HomeMarketPulse = React.memo(function HomeMarketPulse({
   const maxBucketCount = Math.max(1, ...liveStats.buckets.map((b) => b.count));
 
   return (
-    <div className="grid shrink-0 grid-cols-12 gap-3">
+    <div className="grid shrink-0 grid-cols-12 gap-2.5">
       {/* 左侧 7 列：当前搜索商品的实盘价格带 & 对应趋势 */}
-      <div className="bento-card col-span-7 rounded-2xl px-3.5 py-2.5 flex flex-col justify-between">
+      <div className="bento-card col-span-7 rounded-xl px-3 py-2 flex flex-col justify-between">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             {chartMode === 'dist' ? (
@@ -514,12 +512,12 @@ export const HomeMarketPulse = React.memo(function HomeMarketPulse({
         {/* 图表主体：当前搜索价格分布直方图 OR 对应品类 30 天趋势折线图 */}
         {chartMode === 'dist' ? (
           liveStats.count === 0 ? (
-            <div className="flex h-[86px] items-center justify-center text-[12px] text-[var(--muted)]">
+            <div className="flex h-[68px] items-center justify-center text-[12px] text-[var(--muted)]">
               当前搜索条件下暂无可统计商品
             </div>
           ) : (
             <div className="mt-1">
-              <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-[86px] overflow-visible">
+              <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-[68px] overflow-visible">
                 <line
                   x1={padL}
                   x2={W - padR}
@@ -597,13 +595,13 @@ export const HomeMarketPulse = React.memo(function HomeMarketPulse({
             </div>
           )
         ) : loadingTrend ? (
-          <div className="flex h-[86px] items-center justify-center gap-1.5 text-[12px] text-[var(--muted)]">
+          <div className="flex h-[68px] items-center justify-center gap-1.5 text-[12px] text-[var(--muted)]">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
             同步「{matchedCategory?.name}」30 天行情曲线…
           </div>
         ) : validTrend.length >= 2 ? (
           <div className="mt-1">
-            <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-[86px] overflow-visible">
+            <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-[68px] overflow-visible">
               {[minV, maxV].map((val, idx) => (
                 <g key={idx}>
                   <line
@@ -664,14 +662,14 @@ export const HomeMarketPulse = React.memo(function HomeMarketPulse({
             </svg>
           </div>
         ) : (
-          <div className="flex h-[86px] items-center justify-center text-[12px] text-[var(--muted)]">
+          <div className="flex h-[68px] items-center justify-center text-[12px] text-[var(--muted)]">
             暂无 30 天大盘走势，可切换查看「价格分布」
           </div>
         )}
       </div>
 
       {/* 右侧 5 列：严格属于当前搜索商品的「近期降价」与「低价现货 Top 3」 */}
-      <div className="bento-card col-span-5 rounded-2xl px-3.5 py-2.5 flex flex-col justify-between">
+      <div className="bento-card col-span-5 rounded-xl px-3 py-2 flex flex-col justify-between">
         <div className="flex items-center justify-between gap-2 mb-1">
           <div className="flex items-center gap-1.5 min-w-0">
             {rightTab === 'drops' ? (
@@ -741,11 +739,7 @@ export const HomeMarketPulse = React.memo(function HomeMarketPulse({
                     disabled={openingId === ev.product_id}
                     onClick={() => openDrop(entry)}
                     className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-left transition-colors hover:border-[var(--accent)]/45 flex items-center justify-between gap-2 cursor-pointer"
-                    title={
-                      localOffer
-                        ? `${ev.product_name}（${ev.shop_name}）— 点击查看详情与 90 天历史曲线`
-                        : `${ev.product_name}（${ev.shop_name}）— 点击打开原商品页`
-                    }
+                    title={`${ev.product_name}（${ev.shop_name}）— 点击直接打开原商品页`}
                   >
                     <span className="inline-flex items-center gap-1.5 min-w-0">
                       <TrendingDown className="h-3 w-3 text-emerald-500 shrink-0" />
@@ -781,9 +775,9 @@ export const HomeMarketPulse = React.memo(function HomeMarketPulse({
                 <button
                   key={it.url}
                   type="button"
-                  onClick={() => onInspect(it)}
+                  onClick={() => openExternalURL(it.url)}
                   className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-left transition-colors hover:border-[var(--accent)]/45 flex items-center justify-between gap-2 cursor-pointer"
-                  title={`${it.title}（${it.shop || it.shop_host || '直连'}）— 点击查看详情与历史曲线`}
+                  title={`${it.title}（${it.shop || it.shop_host || '直连'}）— 点击直达原商品页`}
                 >
                   <span className="inline-flex items-center gap-1.5 min-w-0">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" />

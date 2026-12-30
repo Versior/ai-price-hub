@@ -3,6 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { Toaster, toast } from 'sonner';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowUpRight,
   CheckCircle2,
   Command,
@@ -33,7 +34,6 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Switch,
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -41,9 +41,8 @@ import {
 } from '@/components/ui/primitives';
 import { LiquidSegmented } from '@/components/ui/LiquidSegmented';
 import { NumberTicker, ShimmerTable } from '@/components/magic/Accents';
-import { OfferRow } from '@/components/OfferRow';
+import { OFFER_GRID_COLS, OfferRow } from '@/components/OfferRow';
 import { ShieldDialog } from '@/components/ShieldDialog';
-import { InspectorDialog } from '@/components/InspectorDialog';
 import { SettingsDialog } from '@/components/SettingsDialog';
 import { CommandPalette } from '@/components/CommandPalette';
 import { ChannelsView } from '@/components/ChannelsView';
@@ -141,7 +140,6 @@ export default function App() {
   const [shieldOpen, setShieldOpen] = React.useState(false);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [commandOpen, setCommandOpen] = React.useState(false);
-  const [inspectedUrl, setInspectedUrl] = React.useState<string | null>(null);
 
   // 视图与多渠道状态
   const [viewIdx, setViewIdx] = React.useState(0);
@@ -598,10 +596,6 @@ export default function App() {
     }
   }, []);
 
-  const handleInspect = React.useCallback((item: OfferItem) => {
-    setInspectedUrl(item.url.toLowerCase());
-  }, []);
-
   const handleSaveSettings = React.useCallback((next: AppSettings) => {
     setSettings(next);
     saveSettings(next);
@@ -650,11 +644,6 @@ export default function App() {
       return null;
     },
     [shield]
-  );
-
-  const inspectedItem = React.useMemo(
-    () => (inspectedUrl ? items.find((i) => i.url.toLowerCase() === inspectedUrl) || null : null),
-    [inspectedUrl, items]
   );
 
   return (
@@ -957,9 +946,9 @@ export default function App() {
                   {stats.lowest.verified && <Badge variant="emerald">实核</Badge>}
                   <button
                     type="button"
-                    onClick={() => handleInspect(stats.lowest!)}
+                    onClick={() => openExternalURL(stats.lowest!.url)}
                     className="inline-flex items-center gap-0.5 text-[11.5px] text-[var(--accent)] hover:underline truncate max-w-[116px] cursor-pointer"
-                    title={stats.lowest.shop || stats.lowest.title}
+                    title={`点击直达：${stats.lowest.shop || stats.lowest.title}`}
                   >
                     <span className="truncate">{stats.lowest.shop || '详情'}</span>
                     <ArrowUpRight className="h-3 w-3 shrink-0" />
@@ -1083,32 +1072,26 @@ export default function App() {
             subQuery={deferredSub}
             items={filtered}
             loading={loading}
-            onInspect={handleInspect}
             onOpenFullTrends={() => setViewIdx(1)}
           />
 
-          {/* 零卡顿筛选工具栏（渠道直选 + GPU LiquidSegmented + Radix Switch/Select） */}
-          <div className="bento-card shrink-0 rounded-2xl px-3.5 py-2.5 space-y-2">
-            {/* 渠道快捷筛选行：分开 链动 / TG 渠道 / LowB / 数卡 / PriceAI / CardNav / AIProbe */}
-            <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border)] pb-2">
-              <span className="text-[12px] font-medium text-[var(--muted)] mr-1 shrink-0">渠道</span>
+          {/* 超紧凑 2 行筛选工具栏（压缩垂直占用，让商品表格板块最大化） */}
+          <div className="bento-card shrink-0 rounded-xl px-3 py-2 space-y-1.5">
+            {/* 第 1 行：渠道筛选（自动隐藏无结果源） + 价格/过滤/排序 */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11.5px] font-medium text-[var(--muted)] mr-0.5 shrink-0">渠道</span>
               <button
                 type="button"
                 onClick={() => setSourceFilter('')}
                 className={cn(
-                  'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer',
+                  'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11.5px] font-medium transition-colors cursor-pointer',
                   !sourceFilter
                     ? 'border-[var(--accent)]/45 bg-[var(--accent)] text-white shadow-2xs'
                     : 'border-[var(--border)] bg-[var(--surface-solid)] text-[var(--ink-secondary)] hover:border-[var(--accent)]/35 hover:text-[var(--ink)]'
                 )}
               >
-                <span>全部渠道</span>
-                <span
-                  className={cn(
-                    'text-[10.5px] tabular-nums',
-                    !sourceFilter ? 'text-white/85' : 'text-[var(--muted)]'
-                  )}
-                >
+                <span>全部</span>
+                <span className={cn('text-[10px] tabular-nums', !sourceFilter ? 'text-white/85' : 'text-[var(--muted)]')}>
                   {channelCounts.all}
                 </span>
               </button>
@@ -1116,13 +1099,13 @@ export default function App() {
               {CHANNEL_FILTER_KEYS.map((key) => {
                 const cnt = channelCounts[key] || 0;
                 const active = sourceFilter === key;
+                if (cnt === 0 && !active) return null;
                 const isTg = key === 'tg';
                 const label = sourceDisplayName(key);
                 return (
                   <button
                     key={key}
                     type="button"
-                    disabled={cnt === 0 && !active}
                     onClick={() => setSourceFilter((prev) => (prev === key ? '' : key))}
                     title={
                       isTg
@@ -1130,61 +1113,27 @@ export default function App() {
                         : `仅查看来自「${label}」(${key}) 渠道的商品`
                     }
                     className={cn(
-                      'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors',
-                      cnt === 0 && !active
-                        ? 'border-transparent bg-slate-500/5 text-[var(--muted)]/55 cursor-not-allowed'
-                        : 'cursor-pointer',
+                      'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11.5px] font-medium transition-colors cursor-pointer',
                       active
                         ? isTg
                           ? 'border-sky-500/50 bg-sky-500 text-white shadow-2xs'
                           : 'border-[var(--accent)]/45 bg-[var(--accent)] text-white shadow-2xs'
-                        : cnt > 0
-                          ? isTg
-                            ? 'border-sky-500/25 bg-sky-500/8 text-sky-700 dark:text-sky-300 hover:bg-sky-500/15'
-                            : 'border-[var(--border)] bg-[var(--surface-solid)] text-[var(--ink-secondary)] hover:border-[var(--accent)]/35 hover:text-[var(--ink)]'
-                          : ''
+                        : isTg
+                          ? 'border-sky-500/25 bg-sky-500/8 text-sky-700 dark:text-sky-300 hover:bg-sky-500/15'
+                          : 'border-[var(--border)] bg-[var(--surface-solid)] text-[var(--ink-secondary)] hover:border-[var(--accent)]/35 hover:text-[var(--ink)]'
                     )}
                   >
-                    {isTg && <Send className="h-3 w-3 shrink-0" />}
+                    {isTg && <Send className="h-2.5 w-2.5 shrink-0" />}
                     <span>{label}</span>
-                    <span
-                      className={cn(
-                        'text-[10.5px] tabular-nums',
-                        active ? 'text-white/85' : 'text-[var(--muted)]'
-                      )}
-                    >
+                    <span className={cn('text-[10px] tabular-nums', active ? 'text-white/85' : 'text-[var(--muted)]')}>
                       {cnt}
                     </span>
                   </button>
                 );
               })}
 
-              <button
-                type="button"
-                onClick={() => {
-                  setViewIdx(2);
-                  if (suppliers.length === 0) loadChannels('tg', false);
-                }}
-                className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] text-sky-600 dark:text-sky-400 hover:bg-sky-500/10 cursor-pointer transition-colors"
-                title="查看已验证的 Telegram 频道、机器人与独立供货站目录"
-              >
-                <Send className="h-3 w-3" />
-                TG 频道 / 货源目录 →
-              </button>
-            </div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="flex items-center gap-2">
-                <span className="text-[12px] font-medium text-[var(--muted)]">倍率</span>
-                <LiquidSegmented
-                  options={TIER_OPTIONS.map((o) => o.label)}
-                  value={tierIdx}
-                  onChange={setTierIdx}
-                  aria-label="倍率筛选"
-                />
-              </div>
-
-              <div className="ml-auto flex flex-wrap items-center gap-2">
-                <div className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-solid)] px-2 h-8 text-[12.5px]">
+              <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                <div className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-solid)] px-2 h-7 text-[12px]">
                   <span className="text-[var(--muted)]">¥</span>
                   <input
                     type="number"
@@ -1192,7 +1141,7 @@ export default function App() {
                     value={pmin}
                     onChange={(e) => setPmin(e.target.value)}
                     placeholder="最低"
-                    className="w-12 bg-transparent outline-none tabular-nums"
+                    className="w-11 bg-transparent outline-none tabular-nums"
                   />
                   <span className="text-[var(--muted)]">–</span>
                   <input
@@ -1201,24 +1150,24 @@ export default function App() {
                     value={pmax}
                     onChange={(e) => setPmax(e.target.value)}
                     placeholder="最高"
-                    className="w-12 bg-transparent outline-none tabular-nums"
+                    className="w-11 bg-transparent outline-none tabular-nums"
                   />
                 </div>
 
                 <div className="relative">
-                  <SlidersHorizontal className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted)]" />
+                  <SlidersHorizontal className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--muted)]" />
                   <input
                     ref={subInputRef}
                     type="text"
                     value={subQuery}
                     onChange={(e) => setSubQuery(e.target.value)}
                     placeholder="结果内过滤 (/)"
-                    className="h-8 w-40 rounded-lg border border-[var(--border)] bg-[var(--surface-solid)] pl-8 pr-2.5 text-[12.5px] outline-none transition-colors focus:border-[var(--accent)]"
+                    className="h-7 w-36 rounded-lg border border-[var(--border)] bg-[var(--surface-solid)] pl-7 pr-2 text-[12px] outline-none transition-colors focus:border-[var(--accent)]"
                   />
                 </div>
 
                 <Select value={sortMode} onValueChange={(v) => setSortMode(v as SortMode)}>
-                  <SelectTrigger aria-label="排序方式">
+                  <SelectTrigger className="h-7 text-[12px]" aria-label="排序方式">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1232,6 +1181,7 @@ export default function App() {
                 <Button
                   variant="ghost"
                   size="icon"
+                  className="h-7 w-7"
                   onClick={resetFilters}
                   title="重置全部筛选条件"
                   aria-label="重置筛选"
@@ -1241,42 +1191,76 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-[var(--border)] pt-2 text-[12.5px]">
-              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-                <Switch checked={onlyStock} onCheckedChange={setOnlyStock} />
-                <span>只看有货</span>
-              </label>
-              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-                <Switch checked={businessOnly} onCheckedChange={setBusinessOnly} />
-                <span>只看 Business</span>
-              </label>
-              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-                <Switch checked={dropWeb} onCheckedChange={setDropWeb} />
-                <span>排网页版</span>
-              </label>
-              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none" title="过滤补差价、专拍、8折优惠码、1元测试占位等虚假低价引流链接">
-                <Switch checked={dropSuspect} onCheckedChange={setDropSuspect} />
-                <span>滤引流/优惠码</span>
-              </label>
-              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-                <Switch checked={onlyLong} onCheckedChange={setOnlyLong} />
-                <span>长效不踢</span>
-              </label>
-              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-                <Switch checked={onlyFresh} onCheckedChange={setOnlyFresh} />
-                <span>仅新鲜 / 已实核</span>
-              </label>
-              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-                <Switch checked={onlyFavorites} onCheckedChange={setOnlyFavorites} />
-                <span className="inline-flex items-center gap-1">
-                  <Star className={cn('h-3.5 w-3.5', onlyFavorites && 'fill-amber-500 text-amber-500')} />
-                  收藏 ({favoriteCount})
-                </span>
-              </label>
-              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none ml-auto text-[var(--muted)]">
-                <Switch checked={hideGone} onCheckedChange={setHideGone} />
-                <span>隐藏已下架</span>
-              </label>
+            {/* 第 2 行：倍率 + 紧凑过滤胶囊开关 + TG 货源目录 */}
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--border)] pt-1.5">
+              <div className="flex items-center gap-1.5 mr-1">
+                <span className="text-[11.5px] font-medium text-[var(--muted)]">倍率</span>
+                <LiquidSegmented
+                  options={TIER_OPTIONS.map((o) => o.label)}
+                  value={tierIdx}
+                  onChange={setTierIdx}
+                  aria-label="倍率筛选"
+                />
+              </div>
+
+              {(
+                [
+                  { label: '只看有货', checked: onlyStock, toggle: () => setOnlyStock((v) => !v) },
+                  { label: '排网页版', checked: dropWeb, toggle: () => setDropWeb((v) => !v) },
+                  {
+                    label: '滤引流',
+                    checked: dropSuspect,
+                    toggle: () => setDropSuspect((v) => !v),
+                    title: '过滤补差价、专拍、优惠码、占位等虚假低价链接',
+                  },
+                  { label: '长效不踢', checked: onlyLong, toggle: () => setOnlyLong((v) => !v) },
+                  { label: 'Business', checked: businessOnly, toggle: () => setBusinessOnly((v) => !v) },
+                  { label: '新鲜/实核', checked: onlyFresh, toggle: () => setOnlyFresh((v) => !v) },
+                  { label: '隐下架', checked: hideGone, toggle: () => setHideGone((v) => !v) },
+                ] as Array<{ label: string; checked: boolean; toggle: () => void; title?: string }>
+              ).map((f) => (
+                <button
+                  key={f.label}
+                  type="button"
+                  title={f.title}
+                  onClick={f.toggle}
+                  className={cn(
+                    'rounded-md border px-2 py-0.5 text-[11.5px] font-medium transition-colors cursor-pointer select-none',
+                    f.checked
+                      ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border)] bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                  )}
+                >
+                  {f.label}
+                </button>
+              ))}
+
+              <button
+                type="button"
+                onClick={() => setOnlyFavorites((v) => !v)}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11.5px] font-medium transition-colors cursor-pointer select-none',
+                  onlyFavorites
+                    ? 'border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                    : 'border-[var(--border)] bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                )}
+              >
+                <Star className={cn('h-3 w-3', onlyFavorites && 'fill-amber-500 text-amber-500')} />
+                收藏 {favoriteCount > 0 ? `(${favoriteCount})` : ''}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setViewIdx(2);
+                  if (suppliers.length === 0) loadChannels('tg', false);
+                }}
+                className="ml-auto inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-sky-600 dark:text-sky-400 hover:bg-sky-500/10 cursor-pointer transition-colors"
+                title="查看已验证的 Telegram 频道、机器人与独立供货站目录"
+              >
+                <Send className="h-3 w-3" />
+                TG 货源 →
+              </button>
             </div>
           </div>
 
@@ -1307,13 +1291,42 @@ export default function App() {
               </div>
             ) : (
               <div className="table-shell flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl">
-                {/* 固定表头 */}
-                <div className="grid shrink-0 grid-cols-[164px_106px_minmax(280px,1fr)_148px_78px_186px] items-center border-b border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-[11.5px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-                  <div>价格与实价状态</div>
+                {/* 固定表头（黄金列序：商品信息 → 价格 → 倍率/属性 → 库存 → 店铺 → 操作，支持点击表头直排） */}
+                <div
+                  className={cn(
+                    'grid shrink-0 items-center border-b border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1.5 text-[11.5px] font-semibold tracking-wide text-[var(--muted)]',
+                    OFFER_GRID_COLS
+                  )}
+                >
+                  <div className="pr-3">商品信息（点击直达）</div>
+                  <button
+                    type="button"
+                    onClick={() => setSortMode((m) => (m === 'price' ? 'new' : 'price'))}
+                    className={cn(
+                      'px-2 inline-flex items-center gap-1 text-left cursor-pointer hover:text-[var(--ink)] transition-colors',
+                      (sortMode === 'price' || sortMode === 'new') && 'text-[var(--accent)]'
+                    )}
+                    title="点击在「有效价从低到高」与「最新采集优先」间切换"
+                  >
+                    <span>{sortMode === 'new' ? '价格 · 最新' : '价格'}</span>
+                    {(sortMode === 'price' || sortMode === 'new') && (
+                      <ArrowDown className="h-3 w-3 shrink-0" />
+                    )}
+                  </button>
                   <div className="px-2">倍率 / 属性</div>
-                  <div className="px-2">商品信息（点击看历史走势）</div>
+                  <button
+                    type="button"
+                    onClick={() => setSortMode((m) => (m === 'stock' ? 'price' : 'stock'))}
+                    className={cn(
+                      'px-2 inline-flex items-center justify-center gap-1 cursor-pointer hover:text-[var(--ink)] transition-colors',
+                      sortMode === 'stock' && 'text-[var(--accent)]'
+                    )}
+                    title="点击按库存从多到少排序"
+                  >
+                    <span>库存</span>
+                    {sortMode === 'stock' && <ArrowDown className="h-3 w-3 shrink-0" />}
+                  </button>
                   <div className="px-2">店铺</div>
-                  <div className="px-2">库存</div>
                   <div className="pl-2 text-right">核实与操作</div>
                 </div>
 
@@ -1355,12 +1368,10 @@ export default function App() {
                             anyVerifying={Boolean(verifyingUrl)}
                             blockTip={getHostBlockTip(item)}
                             favorite={favorites[keyLower]}
-                            historyCount={priceHistory[keyLower]?.length || 0}
                             onToggleFavorite={handleToggleFavorite}
                             onVerify={handleVerifyOne}
                             onCopy={(u) => handleCopy(u)}
                             onOpenExternal={openExternalURL}
-                            onInspect={handleInspect}
                           />
                         </div>
                       );
@@ -1412,18 +1423,6 @@ export default function App() {
             );
             toast.success('已清空实价缓存（防封冷却记录已保留）');
           }}
-        />
-
-        <InspectorDialog
-          item={inspectedItem}
-          onClose={() => setInspectedUrl(null)}
-          history={inspectedItem ? priceHistory[inspectedItem.url.toLowerCase()] || [] : []}
-          favorite={inspectedItem ? favorites[inspectedItem.url.toLowerCase()] : undefined}
-          isVerifying={Boolean(inspectedItem && verifyingUrl === inspectedItem.url)}
-          onVerify={handleVerifyOne}
-          onToggleFavorite={handleToggleFavorite}
-          onCopy={handleCopy}
-          onOpenExternal={openExternalURL}
         />
 
         <SettingsDialog
