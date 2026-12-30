@@ -1,107 +1,128 @@
-import type { AppSettings } from '@/types';
+import { invoke } from '@tauri-apps/api/core';
+import type {
+  AppSettings,
+  BridgePayload,
+  CategoryTrendResponse,
+  ChannelsPayload,
+  MarketCatalogResponse,
+  MarketChangesResponse,
+  ProductHistoryResponse,
+  ShieldStatus,
+  TgPreviewResult,
+  VerifyResult,
+} from '@/types';
 
 export const IS_MAC =
   typeof navigator !== 'undefined' && /mac|darwin/i.test(navigator.platform || navigator.userAgent);
 
 export const MOD_KEY = IS_MAC ? '⌘' : 'Ctrl+';
 
-export function hasNativeBridge(): boolean {
-  return Boolean(
-    window.webkit?.messageHandlers?.search ||
-      typeof window.hubWinSearch === 'function'
-  );
+export function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
 export function isMacNative(): boolean {
-  return Boolean(window.webkit?.messageHandlers?.search);
+  return IS_MAC && isTauriRuntime();
 }
 
-export function postSearch(q: string, force = false): boolean {
-  if (window.webkit?.messageHandlers?.search) {
-    window.webkit.messageHandlers.search.postMessage({ q, force });
-    return true;
+export async function invokeSearch(q: string, force = false): Promise<BridgePayload> {
+  if (isTauriRuntime()) {
+    return invoke<BridgePayload>('search_all', { q, force });
   }
-  if (typeof window.hubWinSearch === 'function') {
-    window.hubWinSearch(q, force);
-    return true;
-  }
-  return false;
+  const res = await fetch('/api/search?q=' + encodeURIComponent(q) + (force ? '&force=1' : ''));
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || '搜索失败');
+  return data;
 }
 
-export function postVerify(url: string): boolean {
-  if (window.webkit?.messageHandlers?.verify) {
-    window.webkit.messageHandlers.verify.postMessage({ url });
-    return true;
+export async function invokeVerify(url: string): Promise<VerifyResult> {
+  if (isTauriRuntime()) {
+    return invoke<VerifyResult>('verify_offer', { url });
   }
-  if (typeof window.hubWinVerify === 'function') {
-    window.hubWinVerify(url);
-    return true;
-  }
-  return false;
+  return { ok: false, url, error: '请在桌面客户端内使用单条实价核验' };
 }
 
-export function postShield(action: 'get' | 'clear_cache'): void {
-  if (window.webkit?.messageHandlers?.shield) {
-    window.webkit.messageHandlers.shield.postMessage({ action });
-    return;
-  }
-  if (typeof window.hubWinShield === 'function') {
-    window.hubWinShield(action);
-  }
+export async function invokeGetShield(): Promise<ShieldStatus | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<ShieldStatus>('get_shield');
 }
 
-export function postSettings(settings: AppSettings): void {
-  const payload = {
-    sources: settings.sources,
-    maxPages: settings.maxPages,
-    proxyMode: settings.proxyMode,
-    proxyUrl: settings.proxyUrl,
-    verifyGapSec: settings.verifyGapSec,
-    verifyMaxPer10m: settings.verifyMaxPer10m,
-    verifyCacheMin: settings.verifyCacheMin,
-  };
-  if (window.webkit?.messageHandlers?.settings) {
-    window.webkit.messageHandlers.settings.postMessage(payload);
-    return;
-  }
-  if (typeof window.hubWinSettings === 'function') {
-    window.hubWinSettings(JSON.stringify(payload));
-  }
+export async function invokeClearVerifyCache(): Promise<ShieldStatus | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<ShieldStatus>('clear_verify_cache');
 }
 
-export function postChannels(type: 'tg' | 'relays', force = false): boolean {
-  if (window.webkit?.messageHandlers?.channels) {
-    window.webkit.messageHandlers.channels.postMessage({ type, force });
-    return true;
-  }
-  if (typeof window.hubWinChannels === 'function') {
-    window.hubWinChannels(type, force);
-    return true;
-  }
-  return false;
+export async function invokeApplySettings(settings: AppSettings): Promise<ShieldStatus | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<ShieldStatus>('apply_settings', {
+    patch: {
+      sources: settings.sources,
+      maxPages: settings.maxPages,
+      proxyMode: settings.proxyMode,
+      proxyUrl: settings.proxyUrl,
+      verifyGapSec: settings.verifyGapSec,
+      verifyMaxPer10m: settings.verifyMaxPer10m,
+      verifyCacheMin: settings.verifyCacheMin,
+    },
+  });
 }
 
-export function postTgPreview(url: string): boolean {
-  if (window.webkit?.messageHandlers?.tgPreview) {
-    window.webkit.messageHandlers.tgPreview.postMessage({ url });
-    return true;
+export async function invokeChannels(
+  kind: 'tg' | 'relays',
+  force = false
+): Promise<ChannelsPayload> {
+  if (!isTauriRuntime()) {
+    return { ok: false, type: kind, items: [], error: '请在桌面客户端内查看渠道目录' };
   }
-  if (typeof window.hubWinTgPreview === 'function') {
-    window.hubWinTgPreview(url);
-    return true;
+  return invoke<ChannelsPayload>('fetch_channels', { kind, force });
+}
+
+export async function invokeTgPreview(url: string): Promise<TgPreviewResult> {
+  if (!isTauriRuntime()) {
+    return { ok: false, url, error: '请在桌面客户端内验证 TG 频道' };
   }
-  return false;
+  return invoke<TgPreviewResult>('verify_tg_channel', { url });
+}
+
+export async function invokeMarketCatalog(force = false): Promise<MarketCatalogResponse> {
+  if (!isTauriRuntime()) {
+    return { ok: false, total_products: 0, total_in_stock: 0, categories: [], error: '仅桌面端可用' };
+  }
+  return invoke<MarketCatalogResponse>('fetch_market_catalog', { force });
+}
+
+export async function invokeCategoryTrend(
+  code: string,
+  days = 30
+): Promise<CategoryTrendResponse> {
+  if (!isTauriRuntime()) {
+    return { ok: false, code, points: [], error: '仅桌面端可用' };
+  }
+  return invoke<CategoryTrendResponse>('fetch_category_trend', { code, days });
+}
+
+export async function invokeMarketChanges(kind = 'price_drop'): Promise<MarketChangesResponse> {
+  if (!isTauriRuntime()) {
+    return { ok: false, kind, items: [], error: '仅桌面端可用' };
+  }
+  return invoke<MarketChangesResponse>('fetch_market_changes', { kind });
+}
+
+export async function invokeProductHistory(
+  productId: string,
+  days = 90
+): Promise<ProductHistoryResponse> {
+  if (!isTauriRuntime()) {
+    return { ok: false, product_id: productId, points: [], error: '仅桌面端可用' };
+  }
+  return invoke<ProductHistoryResponse>('fetch_product_history', { productId, days });
 }
 
 export function openExternalURL(url: string): void {
   const safe = (url || '').trim();
   if (!/^https?:\/\//i.test(safe)) return;
-  if (window.webkit?.messageHandlers?.openExternal) {
-    window.webkit.messageHandlers.openExternal.postMessage({ url: safe });
-    return;
-  }
-  if (typeof window.hubWinOpenExternal === 'function') {
-    window.hubWinOpenExternal(safe);
+  if (isTauriRuntime()) {
+    invoke('open_external', { url: safe }).catch(() => {});
     return;
   }
   window.open(safe, '_blank', 'noopener,noreferrer');

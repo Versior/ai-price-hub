@@ -46,16 +46,18 @@ import { InspectorDialog } from '@/components/InspectorDialog';
 import { SettingsDialog } from '@/components/SettingsDialog';
 import { CommandPalette } from '@/components/CommandPalette';
 import { ChannelsView } from '@/components/ChannelsView';
+import { MarketTrendsView } from '@/components/MarketTrendsView';
 import {
   MOD_KEY,
+  invokeApplySettings,
+  invokeChannels,
+  invokeClearVerifyCache,
+  invokeGetShield,
+  invokeSearch,
+  invokeTgPreview,
+  invokeVerify,
   isMacNative,
   openExternalURL,
-  postChannels,
-  postSearch,
-  postSettings,
-  postShield,
-  postTgPreview,
-  postVerify,
 } from '@/lib/bridge';
 import {
   clearPriceHistory,
@@ -104,7 +106,7 @@ const TIER_OPTIONS = [
   { label: '20x', value: 20 },
 ];
 const SOURCE_ORDER = ['ldxp', 'lowb', 'priceai', 'shuka', 'cardnav', 'aiprobe', 'business'];
-const VIEW_TABS = ['卡网比价', 'TG / 货源', 'API 中转'];
+const VIEW_TABS = ['卡网比价', '行情趋势', 'TG / 货源', 'API 中转'];
 
 export default function App() {
   const [settings, setSettings] = React.useState<AppSettings>(() => loadSettings());
@@ -182,138 +184,64 @@ export default function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  const triggerSearch = React.useCallback((qRaw: string, force = false) => {
-    const q = qRaw.trim();
-    if (!q) return;
-    if (inFlightRef.current && !force && q === lastQueryRef.current) return;
-    lastQueryRef.current = q;
-    inFlightRef.current = true;
-    setLoading(true);
-    setForceLoading(force);
+  const searchSeqRef = React.useRef(0);
+
+  const applySearchPayload = React.useCallback((payload: BridgePayload) => {
+    inFlightRef.current = false;
+    setLoading(false);
+    setForceLoading(false);
     setErrorMsg('');
-    setSearchHistory(pushSearchHistory(q));
-    document.body.dataset.ready = '0';
-
-    if (postSearch(q, force)) return;
-
-    fetch('/api/search?q=' + encodeURIComponent(q) + (force ? '&force=1' : ''))
-      .then((res) => res.json().then((d) => ({ ok: res.ok, d })))
-      .then(({ ok, d }) => {
-        if (!ok) throw new Error(d.error || '搜索失败');
-        window.hubRender?.(d);
-      })
-      .catch((e) => window.hubError?.(e.message || '网络异常'));
+    const list = Array.isArray(payload.items) ? payload.items : [];
+    setItems(list);
+    setStatusMap(payload.status || {});
+    setFetchedAt(payload.fetched_at || '');
+    setFromCache(!!payload.cached);
+    if (payload.shield) setShield(payload.shield);
+    setNowSec(Math.floor(Date.now() / 1000));
+    setSourceFilter((prev) => (prev && !list.some((r) => r.source === prev) ? '' : prev));
+    setPriceHistory((prev) => recordPricePoints(prev, list));
+    scrollParentRef.current?.scrollTo({ top: 0 });
+    document.body.dataset.ready = '1';
   }, []);
 
-  // 注册原生桥接回调
-  React.useEffect(() => {
-    window.hubRender = (payload: BridgePayload) => {
-      inFlightRef.current = false;
-      setLoading(false);
-      setForceLoading(false);
+  const triggerSearch = React.useCallback(
+    (qRaw: string, force = false) => {
+      const q = qRaw.trim();
+      if (!q) return;
+      if (inFlightRef.current && !force && q === lastQueryRef.current) return;
+      lastQueryRef.current = q;
+      inFlightRef.current = true;
+      const seq = ++searchSeqRef.current;
+      setLoading(true);
+      setForceLoading(force);
       setErrorMsg('');
-      const list = Array.isArray(payload.items) ? payload.items : [];
-      setItems(list);
-      setStatusMap(payload.status || {});
-      setFetchedAt(payload.fetched_at || '');
-      setFromCache(!!payload.cached);
-      if (payload.shield) setShield(payload.shield);
-      setNowSec(Math.floor(Date.now() / 1000));
-      setSourceFilter((prev) => (prev && !list.some((r) => r.source === prev) ? '' : prev));
-      setPriceHistory((prev) => recordPricePoints(prev, list));
-      scrollParentRef.current?.scrollTo({ top: 0 });
-      document.body.dataset.ready = '1';
-    };
+      setSearchHistory(pushSearchHistory(q));
+      document.body.dataset.ready = '0';
 
-    window.hubError = (msg: string) => {
-      inFlightRef.current = false;
-      setLoading(false);
-      setForceLoading(false);
-      setErrorMsg(msg || '请求失败');
-      document.body.dataset.ready = '1';
-      toast.error(msg || '搜索失败');
-    };
-
-    window.hubShield = (s: ShieldStatus) => setShield(s);
-
-    window.hubChannels = (payload: ChannelsPayload) => {
-      setChannelsLoading(false);
-      if (!payload.ok) {
-        toast.error(payload.error || '渠道目录拉取失败');
-        return;
-      }
-      if (payload.type === 'relays') {
-        setRelays(payload.items as RelayChannel[]);
-      } else {
-        setSuppliers(payload.items as SupplierChannel[]);
-      }
-    };
-
-    window.hubTgPreview = (res: TgPreviewResult) => {
-      setCheckingTgUrl(null);
-      setTgPreviews((prev) => ({ ...prev, [res.url]: res }));
-      if (res.ok) {
-        toast.success(`已验证公开频道存活：${res.title || res.url}`);
-      } else {
-        toast.warning(res.error || '未能验证该频道公开状态');
-      }
-    };
-
-    window.hubVerifyResult = (res: VerifyResult) => {
-      setVerifyingUrl(null);
-      if (!res.ok) {
-        if (res.waf) {
-          toast.error(res.error || '目标站触发风控，已自动熔断保护 IP', { duration: 5000 });
-        } else if (res.blocked) {
-          toast.warning(res.error || '防封护盾限流保护中', { duration: 3500 });
-        } else {
-          toast.info(res.error || '未能自动提取实价，请直接点开原链核对', { duration: 3500 });
-        }
-        return;
-      }
-
-      const norm = (res.url || '').toLowerCase();
-      setItems((prev) => {
-        const next = prev.map((it) => {
-          if (it.url.toLowerCase() !== norm) return it;
-          const updated: OfferItem = {
-            ...it,
-            verified: true,
-            listed: res.listed !== false,
-            in_stock: res.in_stock ?? it.in_stock,
-            verified_at: res.verified_at || it.verified_at,
-            verify_method: res.method,
-          };
-          if (typeof res.real_price === 'number') updated.real_price = res.real_price;
-          if (typeof res.max_price === 'number') updated.real_max_price = res.max_price;
-          if (typeof res.real_stock === 'number') updated.real_stock = res.real_stock;
-          return updated;
+      invokeSearch(q, force)
+        .then((payload) => {
+          if (seq !== searchSeqRef.current) return;
+          applySearchPayload(payload);
+        })
+        .catch((e) => {
+          if (seq !== searchSeqRef.current) return;
+          inFlightRef.current = false;
+          setLoading(false);
+          setForceLoading(false);
+          const msg = e?.message || String(e) || '搜索失败';
+          setErrorMsg(msg);
+          document.body.dataset.ready = '1';
+          toast.error(msg);
         });
-        const matched = next.filter((it) => it.url.toLowerCase() === norm);
-        if (matched.length) {
-          setPriceHistory((hist) => recordPricePoints(hist, matched));
-        }
-        return next;
-      });
+    },
+    [applySearchPayload]
+  );
 
-      if (res.listed === false) {
-        toast.warning('实价核验完成：该商品已下架', { duration: 3500 });
-      } else if (typeof res.real_price === 'number') {
-        const range =
-          typeof res.max_price === 'number' && res.max_price > res.real_price
-            ? `–¥${res.max_price}`
-            : '';
-        const stockText =
-          typeof res.real_stock === 'number' ? ` · 库存 ${res.real_stock}` : '';
-        toast.success(
-          `实价已同步：¥${res.real_price}${range}${stockText}${res.from_cache ? '（命中缓存）' : ''}`,
-          { duration: 3200 }
-        );
-      }
-    };
-
+  // 注册全局快捷桥接（菜单栏 / 快捷键触发）
+  React.useEffect(() => {
     window.hubForceRefresh = () => triggerSearch(lastQueryRef.current || settings.defaultQuery, true);
     window.hubSearch = (q: string, force = false) => {
+      setViewIdx(0);
       setQuery(q);
       triggerSearch(q, force);
     };
@@ -322,9 +250,8 @@ export default function App() {
     window.hubSetTheme = (t: ThemeMode) =>
       setSettings((prev) => ({ ...prev, theme: t }));
 
-    // 启动时把持久化设置热同步给原生后端
-    postSettings(settings);
-    postShield('get');
+    invokeApplySettings(settings).then((s) => s && setShield(s)).catch(() => {});
+    invokeGetShield().then((s) => s && setShield(s)).catch(() => {});
     triggerSearch(settings.defaultQuery || 'team', false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -537,19 +464,103 @@ export default function App() {
   }, []);
 
   const handleVerifyOne = React.useCallback(
-    (item: OfferItem) => {
+    async (item: OfferItem) => {
       if (verifyingUrl) {
         toast.warning('已有核验任务进行中，防封护盾禁止并发');
         return;
       }
-      if (!postVerify(item.url)) {
-        toast.info('请在桌面端客户端内使用单条实价核验');
-        return;
-      }
       setVerifyingUrl(item.url);
+      try {
+        const res = await invokeVerify(item.url);
+        invokeGetShield().then((s) => s && setShield(s)).catch(() => {});
+        if (!res.ok) {
+          if (res.waf) {
+            toast.error(res.error || '目标站触发风控，已自动熔断保护 IP', { duration: 5000 });
+          } else if (res.blocked) {
+            toast.warning(res.error || '防封护盾限流保护中', { duration: 3500 });
+          } else {
+            toast.info(res.error || '未能自动提取实价，请直接点开原链核对', { duration: 3500 });
+          }
+          return;
+        }
+        const norm = (res.url || '').toLowerCase();
+        setItems((prev) => {
+          const next = prev.map((it) => {
+            if (it.url.toLowerCase() !== norm) return it;
+            const updated: OfferItem = {
+              ...it,
+              verified: true,
+              listed: res.listed !== false,
+              in_stock: res.in_stock ?? it.in_stock,
+              verified_at: res.verified_at || it.verified_at,
+              verify_method: res.method,
+            };
+            if (typeof res.real_price === 'number') updated.real_price = res.real_price;
+            if (typeof res.max_price === 'number') updated.real_max_price = res.max_price;
+            if (typeof res.real_stock === 'number') updated.real_stock = res.real_stock;
+            return updated;
+          });
+          const matched = next.filter((it) => it.url.toLowerCase() === norm);
+          if (matched.length) setPriceHistory((hist) => recordPricePoints(hist, matched));
+          return next;
+        });
+
+        if (res.listed === false) {
+          toast.warning('实价核验完成：该商品已下架', { duration: 3500 });
+        } else if (typeof res.real_price === 'number') {
+          const range =
+            typeof res.max_price === 'number' && res.max_price > res.real_price
+              ? `–¥${res.max_price}`
+              : '';
+          const stockText =
+            typeof res.real_stock === 'number' ? ` · 库存 ${res.real_stock}` : '';
+          toast.success(
+            `实价已同步：¥${res.real_price}${range}${stockText}${res.from_cache ? '（命中缓存）' : ''}`,
+            { duration: 3200 }
+          );
+        }
+      } catch (e: unknown) {
+        toast.error(e instanceof Error ? e.message : '核验调用失败');
+      } finally {
+        setVerifyingUrl(null);
+      }
     },
     [verifyingUrl]
   );
+
+  const loadChannels = React.useCallback(async (kind: 'tg' | 'relays', force = false) => {
+    setChannelsLoading(true);
+    try {
+      const payload = await invokeChannels(kind, force);
+      if (!payload.ok) {
+        toast.error(payload.error || '渠道目录拉取失败');
+        return;
+      }
+      if (payload.type === 'relays') {
+        setRelays(payload.items as RelayChannel[]);
+      } else {
+        setSuppliers(payload.items as SupplierChannel[]);
+      }
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : '拉取渠道失败');
+    } finally {
+      setChannelsLoading(false);
+    }
+  }, []);
+
+  const handleVerifyTg = React.useCallback(async (url: string) => {
+    setCheckingTgUrl(url);
+    try {
+      const res = await invokeTgPreview(url);
+      setTgPreviews((prev) => ({ ...prev, [url]: res }));
+      if (res.ok) toast.success(`已验证公开频道存活：${res.title || url}`);
+      else toast.warning(res.error || '未能验证该频道公开状态');
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : '验证失败');
+    } finally {
+      setCheckingTgUrl(null);
+    }
+  }, []);
 
   const handleInspect = React.useCallback((item: OfferItem) => {
     setInspectedUrl(item.url.toLowerCase());
@@ -558,7 +569,7 @@ export default function App() {
   const handleSaveSettings = React.useCallback((next: AppSettings) => {
     setSettings(next);
     saveSettings(next);
-    postSettings(next);
+    invokeApplySettings(next).then((s) => s && setShield(s)).catch(() => {});
     toast.success('设置已保存并生效');
   }, []);
 
@@ -621,9 +632,9 @@ export default function App() {
           toastOptions={{ style: { borderRadius: '12px', fontSize: '13px' } }}
         />
 
-        {/* 顶部 Liquid Glass 融合标题栏 */}
+        {/* 顶部 Liquid Glass 融合标题栏（data-tauri-drag-region 原生拖曳，macOS + Windows 全支持） */}
         <header className="glass-header shrink-0 z-30">
-          {isMacNative() && <div className="titlebar-drag" />}
+          {isMacNative() && <div className="titlebar-drag" data-tauri-drag-region />}
           <div className={cn('mx-auto max-w-[1360px] px-5 pb-3', !isMacNative() && 'pt-3')}>
             <div className="flex items-center gap-2.5">
               {/* 品牌 */}
@@ -739,7 +750,7 @@ export default function App() {
                       size="sm"
                       className="h-9 rounded-xl px-3"
                       onClick={() => {
-                        postShield('get');
+                        invokeGetShield().then((s) => s && setShield(s)).catch(() => {});
                         setShieldOpen(true);
                       }}
                     >
@@ -852,12 +863,10 @@ export default function App() {
                 value={viewIdx}
                 onChange={(idx) => {
                   setViewIdx(idx);
-                  if (idx === 1 && suppliers.length === 0) {
-                    setChannelsLoading(true);
-                    postChannels('tg', false);
-                  } else if (idx === 2 && relays.length === 0) {
-                    setChannelsLoading(true);
-                    postChannels('relays', false);
+                  if (idx === 2 && suppliers.length === 0) {
+                    loadChannels('tg', false);
+                  } else if (idx === 3 && relays.length === 0) {
+                    loadChannels('relays', false);
                   }
                 }}
                 aria-label="主视图切换"
@@ -868,25 +877,24 @@ export default function App() {
 
         {/* 中部工作区（固定 KPI + 筛选栏 + 弹性全高虚拟滚动表 / 或多渠道目录视图） */}
         <main className="mx-auto flex min-h-0 w-full max-w-[1360px] flex-1 flex-col gap-3 px-5 py-3.5 z-10">
-          {viewIdx !== 0 ? (
+          {viewIdx === 1 ? (
+            <MarketTrendsView
+              onJumpSearch={(kw) => {
+                setViewIdx(0);
+                setQuery(kw);
+                triggerSearch(kw, false);
+              }}
+            />
+          ) : viewIdx === 2 || viewIdx === 3 ? (
             <ChannelsView
-              mode={viewIdx === 1 ? 'tg' : 'relays'}
+              mode={viewIdx === 2 ? 'tg' : 'relays'}
               loading={channelsLoading}
               suppliers={suppliers}
               relays={relays}
               tgPreviews={tgPreviews}
               checkingTgUrl={checkingTgUrl}
-              onRefresh={() => {
-                setChannelsLoading(true);
-                postChannels(viewIdx === 1 ? 'tg' : 'relays', true);
-              }}
-              onVerifyTg={(url) => {
-                setCheckingTgUrl(url);
-                if (!postTgPreview(url)) {
-                  setCheckingTgUrl(null);
-                  toast.info('请在桌面客户端内验证公开 TG 频道');
-                }
-              }}
+              onRefresh={() => loadChannels(viewIdx === 2 ? 'tg' : 'relays', true)}
+              onVerifyTg={handleVerifyTg}
             />
           ) : (
             <>
@@ -1257,7 +1265,7 @@ export default function App() {
           onOpenChange={setShieldOpen}
           shield={shield}
           onClearCache={() => {
-            postShield('clear_cache');
+            invokeClearVerifyCache().then((s) => s && setShield(s)).catch(() => {});
             setItems((prev) =>
               prev.map((it) => ({
                 ...it,
@@ -1313,7 +1321,7 @@ export default function App() {
           onForceRefresh={() => triggerSearch(query, true)}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenShield={() => {
-            postShield('get');
+            invokeGetShield().then((s) => s && setShield(s)).catch(() => {});
             setShieldOpen(true);
           }}
           onToggleFavoritesOnly={() => setOnlyFavorites((v) => !v)}

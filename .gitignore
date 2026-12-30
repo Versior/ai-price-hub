@@ -16,8 +16,8 @@ watchdog.m
 screenshot.png
 HANDOFF.md
 
-# Frontend dependencies & generated embed copy
+# Frontend & Rust build outputs
 ui/node_modules/
 ui/dist/
-desktop/windows/assets/index.html
-desktop/windows/*.syso
+src-tauri/target/
+src-tauri/gen/

@@ -1,7 +1,7 @@
 {
   "name": "ai-price-hub-ui",
   "private": true,
-  "version": "3.0.0",
+  "version": "4.0.0",
   "description": "AI Price Hub — Cross-platform AI card-shop aggregator with anti-ban live price verification",
   "license": "MIT",
   "author": {
@@ -25,6 +25,7 @@
     "@radix-ui/react-tabs": "^1.1.12",
     "@radix-ui/react-tooltip": "^1.2.7",
     "@tanstack/react-virtual": "^3.15.5",
+    "@tauri-apps/api": "^2.13.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "framer-motion": "^12.16.0",
@@ -36,6 +37,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.8",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/react": "^19.1.4",
     "@types/react-dom": "^19.1.4",
     "@vitejs/plugin-react": "^4.5.2",

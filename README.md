@@ -4,16 +4,17 @@
 
 # AI Price Hub · AI 卡网聚合搜索
 
-**轻量、极速、自带五重防封 IP 护盾的跨平台 AI 卡网聚合比价客户端**
+**基于 Rust + Tauri v2 的轻量、极速、自带五重防封 IP 护盾的跨平台 AI 卡网聚合比价客户端**
 
-支持 **macOS（原生 WKWebView，仅 ~768 KB DMG）** 与 **Windows（原生 Edge WebView2，单文件 ~8.5 MB）**
+支持 **macOS（原生 WKWebView，仅 ~3.1 MB DMG）** 与 **Windows（原生 Edge WebView2，安装包 `.msi` / `.exe`）**
 
 <p>
   <a href="https://github.com/Versior/ai-price-hub/actions/workflows/release.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/Versior/ai-price-hub/release.yml?style=for-the-badge&logo=githubactions&logoColor=white&label=Build" alt="Build Status" />
   </a>
+  <img src="https://img.shields.io/badge/Rust-Tauri%20v2-ea580c?style=for-the-badge&logo=rust&logoColor=white" alt="Rust + Tauri v2" />
   <a href="https://github.com/Versior/ai-price-hub/releases">
-    <img src="https://img.shields.io/badge/macOS-12%2B%20Universal-0f766e?style=for-the-badge&logo=apple&logoColor=white" alt="macOS" />
+    <img src="https://img.shields.io/badge/macOS-12%2B-0f766e?style=for-the-badge&logo=apple&logoColor=white" alt="macOS" />
   </a>
   <a href="https://github.com/Versior/ai-price-hub/releases">
     <img src="https://img.shields.io/badge/Windows-10%2F11%20x64-0284c7?style=for-the-badge&logo=windows&logoColor=white" alt="Windows" />
@@ -59,7 +60,8 @@
 | **最新时间优先合并** | 统一将 ISO-8601 UTC 转为本地时间与 Unix 时间戳，按**最新采集时间优先**去重合并，彻底告别「旧缓存僵尸低价覆盖最新实价」；多源报价不一致时自动标出价差区间。 |
 | **单条实价同步 + 五重防封护盾** | 列表阶段 0 店铺请求；点某条「核实实价」时按需单条同步原页真实售价、多规格区间、库存与下架状态，受持久化防封护盾严格保护，避免拉黑本机 IP。 |
 | **120Hz 虚拟滚动零卡顿** | 引入 `@tanstack/react-virtual` 虚拟列表 + `useDeferredValue` + 纯 GPU `translate3d` 液态玻璃分段控件，800–5,000+ 条商品切换倍率、筛选与滚动全程毫秒级响应。 |
-| **收藏追踪 & 历史价格走势** | 一键星标收藏商品并记录基准价，后续检索自动提示**涨价 / 降价幅度**；点击任意商品展开详情抽屉查看本地自动归档的 **SVG 历史价格走势曲线**。 |
+| **30天大盘走势 & 90天单品历史 & 降价榜** | 新增「**行情趋势**」频道，开箱即看 76 个品类的 **30 天最低价 / P25 / 中位价三线走势图**与**全网实时降价 / 补货异动流**；点开商品详情自动拉取 **90 天真实历史调价曲线**。 |
+| **收藏追踪 & 本地快照** | 一键星标收藏商品并记录基准价，后续检索自动提示**涨价 / 降价幅度**，并与云端历史走势融合展示。 |
 | **偏好设置 & 快捷命令面板** | 内置可视化设置（数据源开关、翻页深度、系统/自定义 HTTP 代理、防封配额、列表密度、自定义常用词），按 `⌘K` / `Ctrl+K` 呼出命令面板，支持一键导出 **CSV** 或复制 **Markdown 比价表**。 |
 
 ---
@@ -78,33 +80,27 @@
 
 ---
 
-## 🏗️ 跨平台架构设计
+## 🏗️ Rust + Tauri v2 统一跨平台架构
 
-双端共享 100% 同一套离线打包的 React 单文件前端，分别使用系统自带原生 WebView，无 Electron 臃肿体积：
+v4.0 全面迁移至 **Rust + Tauri v2**，macOS 与 Windows 100% 共享同一套内存安全的异步 Rust 后端与 React 19 前端，双端均可原生拉起隐藏系统 WebView 完成动态 SPA 实价同步：
 
 ```mermaid
 flowchart LR
-    UI["共享前端 UI<br/>React 19 + shadcn/ui + Tailwind v4<br/>TanStack Virtual + Sonner<br/>(vite-plugin-singlefile 离线单文件)"]
+    UI["共享前端 UI<br/>React 19 + shadcn/ui + Tailwind v4<br/>TanStack Virtual + Sonner<br/>(卡网比价 · 行情趋势 · TG 货源 · API 中转)"]
 
-    Bridge["统一桥接层<br/>ui/src/lib/bridge.ts"]
+    IPC["Tauri v2 Typed IPC<br/>ui/src/lib/bridge.ts"]
 
-    MAC["macOS 原生壳<br/>Objective-C + AppKit + WKWebView<br/>~768 KB DMG · 含隐藏 WKWebView 实核"]
-    WIN["Windows 原生壳<br/>Go (CGO_ENABLED=0) + Edge WebView2<br/>~8.5 MB 单文件 EXE · 内嵌图标与 UI"]
+    RUST["统一 Rust 后端核心 (src-tauri/)<br/>Tokio Async + Reqwest (rustls)<br/>• 6 源 Per-Host 串行限流采集<br/>• 最新时间戳优先去重 & 反虚假链接清洗<br/>• 30天大盘走势 / 90天单品历史 / 降价异动<br/>• 五重防封 IP 护盾持久化"]
 
-    Core["核心能力（双端对齐）<br/>• Per-Host 串行限流采集<br/>• 最新时间戳优先去重合并<br/>• 五重防封 IP 护盾与持久化缓存<br/>• 热生效设置与自定义代理"]
+    VER["双端隐藏原生 WebView 实核器<br/>macOS WKWebView / Windows WebView2<br/>只读观测 SPA JSON + DOM · 零远程 IPC 暴露"]
 
-    AGG[("6 大公开聚合源 + TG/中转目录<br/>ldxp · lowb · priceai · shuka<br/>cardnav · aiprobe · t.me/s 预览")]
+    AGG[("6 大公开聚合源 + 行情/TG/中转目录<br/>ldxp · lowb · priceai · shuka<br/>cardnav · aiprobe · t.me/s 预览")]
 
-    UI --> Bridge
-    Bridge --> MAC
-    Bridge --> WIN
-    MAC --> Core
-    WIN --> Core
-    Core -->|仅读公开接口 / 串行节流| AGG
+    UI <--> IPC
+    IPC <--> RUST
+    RUST --> VER
+    RUST -->|公开只读接口 / 串行节流| AGG
 ```
-
-> **关于 Rust (Tauri v2) 架构考量**：
-> 当前版本采用「共享 React 单文件前端 + macOS 原生 Objective-C (`768 KB DMG`) + Windows 原生 Go WebView2 (`8.5 MB EXE`)」，零重量级运行时依赖、秒级编译、CI 双端自动构建。由于前端与原生层已通过 `ui/src/lib/bridge.ts` 完全解耦，后续版本（Roadmap v4）亦支持平滑迁移至 **Rust + Tauri v2** 统一后端，让 Windows 端同样获得原生隐藏 WebView2 SPA 实价核验能力。
 
 ---
 
@@ -139,49 +135,33 @@ flowchart LR
 
 ### 环境要求
 - **前端构建**：Node.js 20+
-- **macOS 端编译**：Xcode Command Line Tools（`clang`）
-- **Windows 端编译**：Go 1.24+（支持在 macOS / Linux / Windows 任意平台零 CGO 交叉编译）
+- **Rust 后端**：Rust 1.80+（`rustup`）+ Tauri v2 CLI（已内置于 `ui/package.json`）
 
 ### 一键构建命令
 
 ```bash
-# 1. 安装前端依赖
+# 1. 安装前端与 Tauri CLI 依赖
 cd ui && npm install && cd ..
 
-# 2. 构建 macOS .app 并安装到 ~/Applications
+# 2. 运行 Rust 单元测试与 TypeScript 检查
+./build.sh --test
+
+# 3. 编译并打包当前平台安装包（macOS 生成 .app/.dmg；Windows 生成 .msi/.exe）
+./build.sh
+
+# 4. macOS 编译并同步安装到 ~/Applications
 ./build.sh --install
-
-# 3. 一键构建双端安装包（dist/AI-Price-Hub-macOS.dmg + dist/AI-Price-Hub-Windows-x64.exe）
-./build.sh --all
-
-# 4. 仅运行 Windows Go 核心引擎单元测试
-cd desktop/windows && go test -v ./...
-```
-
-### 调试与自检（macOS）
-
-```bash
-# 仅跑聚合数据管线，输出 JSON 诊断信息
-"./AI 卡网聚合搜索.app/Contents/MacOS/Hub" --selftest "team 5x"
-
-# 单条实价核验自检（受防封护盾保护）
-"./AI 卡网聚合搜索.app/Contents/MacOS/Hub" --verify "https://wzyp.cn/item/bleeb2"
-
-# 渲染真实 WKWebView 浅色/深色快照
-"./AI 卡网聚合搜索.app/Contents/MacOS/Hub" --snapshot "team" docs/assets/preview-light.png light
-"./AI 卡网聚合搜索.app/Contents/MacOS/Hub" --snapshot "team" docs/assets/preview-dark.png dark
 ```
 
 ---
 
 ## 🗺️ Roadmap
 
-- [x] macOS + Windows 双端原生客户端与 GitHub Actions 自动打包发布
+- [x] **v4.0 全栈迁移 Rust + Tauri v2**（macOS / Windows 统一 Rust 后端 + 双端隐藏 WebView 实价提取）
+- [x] **30 天大盘价格趋势图 + 90 天单品历史调价曲线 + 全网实时降价/补货异动流**
 - [x] 虚拟滚动 120Hz 零卡顿表格 & 液态玻璃 GPU 分段控件
-- [x] 最新时间戳优先合并 & 五重防封 IP 护盾单条实价同步
-- [x] 收藏夹降价追踪、本地历史价格曲线、设置面板与 `⌘K` 命令面板
-- [ ] Rust + Tauri v2 统一后端演进（为 Windows 端补齐原生隐藏 WebView2 SPA 实价提取）
-- [ ] 桌面系统托盘常驻与收藏商品定时低频降价提醒
+- [x] 6 源聚合 + TG 频道验真伪 + 在线中转站监控 + 五重防封 IP 护盾
+- [ ] 桌面系统托盘常驻与收藏商品定时低频降价系统通知
 
 ---
 

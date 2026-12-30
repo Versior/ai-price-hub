@@ -23,6 +23,7 @@ export interface OfferItem {
   stale_days?: number;
   freshness?: string;
   min_qty?: number;
+  lowb_id?: string;
   // 实价核验叠加字段
   verified?: boolean;
   real_price?: number;
@@ -172,6 +173,91 @@ export interface TgPreviewResult {
   title?: string;
   subscribers?: string;
   recent_messages?: string[];
+  error?: string;
+}
+
+export interface MiniTrendPoint {
+  stat_date: string;
+  min_price: number;
+  median_price: number;
+}
+
+export interface MarketCategory {
+  code: string;
+  name: string;
+  platform_key: string;
+  count: number;
+  in_stock_count: number;
+  shop_count: number;
+  min_price: number;
+  warranty_min_price?: number | null;
+  p25_price?: number | null;
+  median_price?: number | null;
+  trend_delta_pct?: number | null;
+  trend_7d: MiniTrendPoint[];
+}
+
+export interface MarketCatalogResponse {
+  ok: boolean;
+  total_products: number;
+  total_in_stock: number;
+  categories: MarketCategory[];
+  error?: string;
+}
+
+export interface CategoryTrendPoint {
+  stat_date: string;
+  product_count: number;
+  in_stock_count: number;
+  shop_count: number;
+  min_price: number;
+  p25_price?: number | null;
+  median_price?: number | null;
+}
+
+export interface CategoryTrendResponse {
+  ok: boolean;
+  code: string;
+  points: CategoryTrendPoint[];
+  error?: string;
+}
+
+export interface MarketChangeEvent {
+  id: number;
+  product_id: string;
+  product_name: string;
+  shop_name: string;
+  category_code: string;
+  category_name: string;
+  change_type: string;
+  old_price?: number | null;
+  new_price?: number | null;
+  price_delta_pct?: number | null;
+  old_stock?: number | null;
+  new_stock?: number | null;
+  observed_at: string;
+}
+
+export interface MarketChangesResponse {
+  ok: boolean;
+  kind: string;
+  items: MarketChangeEvent[];
+  error?: string;
+}
+
+export interface ProductHistoryPoint {
+  ts: number;
+  date: string;
+  price: number;
+  stock?: number | null;
+  change_type: string;
+}
+
+export interface ProductHistoryResponse {
+  ok: boolean;
+  product_id: string;
+  product_url?: string | null;
+  points: ProductHistoryPoint[];
   error?: string;
 }
 

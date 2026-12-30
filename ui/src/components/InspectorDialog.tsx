@@ -1,12 +1,15 @@
+import * as React from 'react';
 import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  Loader2,
   Send,
   Star,
   Store,
   TrendingUp,
 } from 'lucide-react';
+import { invokeProductHistory } from '@/lib/bridge';
 import {
   Badge,
   Button,
@@ -124,7 +127,36 @@ export function InspectorDialog({
   onCopy,
   onOpenExternal,
 }: InspectorDialogProps) {
+  const [remoteHistory, setRemoteHistory] = React.useState<PricePoint[]>([]);
+  const [loadingRemote, setLoadingRemote] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!item?.lowb_id) {
+      setRemoteHistory([]);
+      return;
+    }
+    let active = true;
+    setLoadingRemote(true);
+    invokeProductHistory(item.lowb_id, 90)
+      .then((res) => {
+        if (active && res.ok) {
+          setRemoteHistory(res.points.map((p) => ({ ts: p.ts, price: p.price })));
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingRemote(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [item?.lowb_id]);
+
   if (!item) return null;
+  const combinedHistory = React.useMemo(() => {
+    const merged = [...remoteHistory, ...history];
+    merged.sort((a, b) => a.ts - b.ts);
+    return merged;
+  }, [remoteHistory, history]);
   const effPrice = effectivePrice(item);
   const effStock = effectiveStock(item);
   const host = item.shop_host || hostFromURL(item.url);
@@ -231,8 +263,15 @@ export function InspectorDialog({
             </div>
           )}
 
-          {/* 价格历史走势 */}
-          <PriceSparkline points={history} />
+          {/* 价格历史走势（优先融合 90 天云端历史调价 + 本地快照） */}
+          {loadingRemote ? (
+            <div className="flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] py-5 text-[12px] text-[var(--muted)]">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
+              正在拉取近 90 天历史调价曲线…
+            </div>
+          ) : (
+            <PriceSparkline points={combinedHistory} />
+          )}
 
           {/* 操作栏 */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
