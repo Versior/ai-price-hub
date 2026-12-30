@@ -532,6 +532,20 @@ static NSNumber *NumberOrNil(id value) {
     return nil;
 }
 
+static BOOL BoolOrNo(id value) {
+    if ([value isKindOfClass:[NSNumber class]]) return [value boolValue];
+    if ([value isKindOfClass:[NSString class]]) {
+        NSString *low = [(NSString *)value lowercaseString];
+        return [low isEqualToString:@"true"] || [low isEqualToString:@"1"] || [low isEqualToString:@"yes"];
+    }
+    return NO;
+}
+
+static NSInteger IntOrZero(id value) {
+    NSNumber *n = NumberOrNil(value);
+    return n ? n.integerValue : 0;
+}
+
 #pragma mark - 持久化单条实价缓存与五重防封护盾状态
 
 static NSMutableDictionary *gVerifyCache = nil;      // url.lowercaseString -> NSDictionary
@@ -781,13 +795,13 @@ static void FetchCardnav(NSString *query, NSInteger page, NSInteger maxPages,
         for (NSDictionary *row in root[@"rows"]) {
             if (![row isKindOfClass:[NSDictionary class]]) continue;
             NSNumber *stock = [row[@"stock"] isKindOfClass:[NSNumber class]] ? row[@"stock"] : nil;
-            BOOL inStock = [row[@"inStock"] boolValue] && (stock == nil || stock.integerValue > 0);
+            BOOL inStock = BoolOrNo(row[@"inStock"]) && (stock == nil || stock.integerValue > 0);
             NSDictionary *offer = MakeOffer(@"cardnav", row[@"name"], row[@"priceNumber"], stock,
                                             row[@"siteName"], row[@"productUrl"],
                                             row[@"refreshTime"], row[@"autoCategory"], inStock, nil);
             if (offer) [out addObject:offer];
         }
-        NSInteger pageCount = [root[@"pageCount"] integerValue];
+        NSInteger pageCount = IntOrZero(root[@"pageCount"]);
         if (pageCount <= 0) pageCount = 1;
         if (page >= pageCount || page >= maxPages) { finished(NO, 0, nil); return; }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
@@ -843,7 +857,7 @@ static void FetchLdxp(NSString *query, NSInteger page, NSInteger maxPages,
                 if (made) [out addObject:made];
             }
         }
-        NSInteger totalPages = [root[@"totalPages"] integerValue];
+        NSInteger totalPages = IntOrZero(root[@"totalPages"]);
         if (totalPages <= 0) totalPages = 1;
         if (page >= totalPages || page >= maxPages) { finished(NO, 0, nil); return; }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
@@ -876,14 +890,14 @@ static void FetchAiprobe(NSString *query, NSInteger page, NSInteger maxPages,
             for (NSDictionary *entry in group[@"entries"]) {
                 if (![entry isKindOfClass:[NSDictionary class]]) continue;
                 NSNumber *stock = [entry[@"stock"] isKindOfClass:[NSNumber class]] ? entry[@"stock"] : nil;
-                BOOL inStock = [entry[@"available"] boolValue] && (stock == nil || stock.integerValue > 0);
+                BOOL inStock = BoolOrNo(entry[@"available"]) && (stock == nil || stock.integerValue > 0);
                 NSDictionary *made = MakeOffer(@"aiprobe", entry[@"name"], entry[@"price"], stock,
                                                entry[@"shop"], entry[@"url"],
                                                entry[@"checkedAt"], entry[@"category"], inStock, nil);
                 if (made) [out addObject:made];
             }
         }
-        NSInteger pageCount = [root[@"pages"] integerValue];
+        NSInteger pageCount = IntOrZero(root[@"pages"]);
         if (pageCount <= 0) pageCount = 1;
         if (page >= pageCount || page >= maxPages) { finished(NO, 0, nil); return; }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
@@ -1119,7 +1133,7 @@ static void FetchLowb(NSString *query, NSInteger page, NSInteger maxPages,
             if (made) [out addObject:made];
         }
 
-        NSInteger totalPages = [root[@"total_pages"] integerValue];
+        NSInteger totalPages = IntOrZero(root[@"total_pages"]);
         if (totalPages <= 0) totalPages = 1;
         if (page >= totalPages || page >= capped) { finished(NO, 0, nil); return; }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
@@ -1214,38 +1228,43 @@ static void FetchSuppliersDirectory(BOOL force, void (^done)(NSDictionary *paylo
             done(@{@"ok": @NO, @"type": @"tg", @"items": @[], @"error": ErrorSummary(error)});
             return;
         }
-        NSDictionary *root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-        NSArray *rawItems = ([root isKindOfClass:[NSDictionary class]] && [root[@"items"] isKindOfClass:[NSArray class]])
-                                ? root[@"items"] : @[];
-        NSMutableArray *clean = [NSMutableArray array];
-        for (NSDictionary *it in rawItems) {
-            if (![it isKindOfClass:[NSDictionary class]]) continue;
-            NSString *u = [it[@"url"] isKindOfClass:[NSString class]] ? it[@"url"] : @"";
-            if (![u hasPrefix:@"http://"] && ![u hasPrefix:@"https://"]) continue;
-            NSString *lastLocal = @"";
-            NSInteger lastTs = ParseTimestamp(it[@"last_seen_at"], &lastLocal);
-            [clean addObject:@{
-                @"id": it[@"id"] ?: u,
-                @"name": Tidy([it[@"name"] isKindOfClass:[NSString class]] ? it[@"name"] : @""),
-                @"url": u,
-                @"hostname": [it[@"hostname"] isKindOfClass:[NSString class]] ? it[@"hostname"] : @"",
-                @"platform": [it[@"platform"] isKindOfClass:[NSString class]] ? it[@"platform"] : @"website",
-                @"tags": [it[@"tags"] isKindOfClass:[NSArray class]] ? it[@"tags"] : @[],
-                @"mentions_30d": NumberOrNil(it[@"mention_count_30d"]) ?: @0,
-                @"last_seen": lastLocal,
-                @"last_seen_ts": @(lastTs),
-            }];
+        @try {
+            NSDictionary *root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            NSArray *rawItems = ([root isKindOfClass:[NSDictionary class]] && [root[@"items"] isKindOfClass:[NSArray class]])
+                                    ? root[@"items"] : @[];
+            NSMutableArray *clean = [NSMutableArray array];
+            for (NSDictionary *it in rawItems) {
+                if (![it isKindOfClass:[NSDictionary class]]) continue;
+                NSString *u = [it[@"url"] isKindOfClass:[NSString class]] ? it[@"url"] : @"";
+                if (![u hasPrefix:@"http://"] && ![u hasPrefix:@"https://"]) continue;
+                NSString *lastLocal = @"";
+                NSInteger lastTs = ParseTimestamp(it[@"last_seen_at"], &lastLocal);
+                NSString *itemId = [it[@"id"] isKindOfClass:[NSString class]] ? it[@"id"] : u;
+                [clean addObject:@{
+                    @"id": itemId,
+                    @"name": Tidy([it[@"name"] isKindOfClass:[NSString class]] ? it[@"name"] : @""),
+                    @"url": u,
+                    @"hostname": [it[@"hostname"] isKindOfClass:[NSString class]] ? it[@"hostname"] : @"",
+                    @"platform": [it[@"platform"] isKindOfClass:[NSString class]] ? it[@"platform"] : @"website",
+                    @"tags": [it[@"tags"] isKindOfClass:[NSArray class]] ? it[@"tags"] : @[],
+                    @"mentions_30d": NumberOrNil(it[@"mention_count_30d"]) ?: @0,
+                    @"last_seen": lastLocal,
+                    @"last_seen_ts": @(lastTs),
+                }];
+            }
+            NSDictionary *payload = @{
+                @"ok": @YES,
+                @"type": @"tg",
+                @"total": NumberOrNil(root[@"total"]) ?: @(clean.count),
+                @"items": clean,
+            };
+            [gAuxCacheLock lock];
+            gSuppliersCache = @{@"at": [NSDate date], @"payload": payload};
+            [gAuxCacheLock unlock];
+            done(payload);
+        } @catch (NSException *e) {
+            done(@{@"ok": @NO, @"type": @"tg", @"items": @[], @"error": e.reason ?: @"解析供货渠道失败"});
         }
-        NSDictionary *payload = @{
-            @"ok": @YES,
-            @"type": @"tg",
-            @"total": NumberOrNil(root[@"total"]) ?: @(clean.count),
-            @"items": clean,
-        };
-        [gAuxCacheLock lock];
-        gSuppliersCache = @{@"at": [NSDate date], @"payload": payload};
-        [gAuxCacheLock unlock];
-        done(payload);
     });
 }
 
@@ -1265,37 +1284,42 @@ static void FetchRelaysDirectory(BOOL force, void (^done)(NSDictionary *payload)
             done(@{@"ok": @NO, @"type": @"relays", @"items": @[], @"error": ErrorSummary(error)});
             return;
         }
-        NSDictionary *root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-        NSArray *rawItems = ([root isKindOfClass:[NSDictionary class]] && [root[@"items"] isKindOfClass:[NSArray class]])
-                                ? root[@"items"] : @[];
-        NSMutableArray *clean = [NSMutableArray array];
-        for (NSDictionary *it in rawItems) {
-            if (![it isKindOfClass:[NSDictionary class]]) continue;
-            NSString *u = [it[@"url"] isKindOfClass:[NSString class]] ? it[@"url"] : @"";
-            if (![u hasPrefix:@"http://"] && ![u hasPrefix:@"https://"]) continue;
-            if (![it[@"online"] boolValue]) continue;
-            [clean addObject:@{
-                @"id": it[@"id"] ?: u,
-                @"name": Tidy([it[@"name"] isKindOfClass:[NSString class]] ? it[@"name"] : @""),
-                @"url": u,
-                @"hostname": [it[@"hostname"] isKindOfClass:[NSString class]] ? it[@"hostname"] : @"",
-                @"system": [it[@"system_label"] isKindOfClass:[NSString class]] ? it[@"system_label"] : @"",
-                @"latency_ms": NumberOrNil(it[@"latency_ms"]) ?: @0,
-                @"uptime_30d": NumberOrNil(it[@"uptime_30d_pct"]) ?: @0,
-                @"register_enabled": @((BOOL)[it[@"register_enabled"] boolValue]),
-                @"tags": [it[@"tags"] isKindOfClass:[NSArray class]] ? it[@"tags"] : @[],
-            }];
+        @try {
+            NSDictionary *root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            NSArray *rawItems = ([root isKindOfClass:[NSDictionary class]] && [root[@"items"] isKindOfClass:[NSArray class]])
+                                    ? root[@"items"] : @[];
+            NSMutableArray *clean = [NSMutableArray array];
+            for (NSDictionary *it in rawItems) {
+                if (![it isKindOfClass:[NSDictionary class]]) continue;
+                NSString *u = [it[@"url"] isKindOfClass:[NSString class]] ? it[@"url"] : @"";
+                if (![u hasPrefix:@"http://"] && ![u hasPrefix:@"https://"]) continue;
+                if (!BoolOrNo(it[@"online"])) continue;
+                NSString *itemId = [it[@"id"] isKindOfClass:[NSString class]] ? it[@"id"] : u;
+                [clean addObject:@{
+                    @"id": itemId,
+                    @"name": Tidy([it[@"name"] isKindOfClass:[NSString class]] ? it[@"name"] : @""),
+                    @"url": u,
+                    @"hostname": [it[@"hostname"] isKindOfClass:[NSString class]] ? it[@"hostname"] : @"",
+                    @"system": [it[@"system_label"] isKindOfClass:[NSString class]] ? it[@"system_label"] : @"",
+                    @"latency_ms": NumberOrNil(it[@"latency_ms"]) ?: @0,
+                    @"uptime_30d": NumberOrNil(it[@"uptime_30d_pct"]) ?: @0,
+                    @"register_enabled": @(BoolOrNo(it[@"register_enabled"])),
+                    @"tags": [it[@"tags"] isKindOfClass:[NSArray class]] ? it[@"tags"] : @[],
+                }];
+            }
+            NSDictionary *payload = @{
+                @"ok": @YES,
+                @"type": @"relays",
+                @"total": NumberOrNil(root[@"total"]) ?: @(clean.count),
+                @"items": clean,
+            };
+            [gAuxCacheLock lock];
+            gRelaysCache = @{@"at": [NSDate date], @"payload": payload};
+            [gAuxCacheLock unlock];
+            done(payload);
+        } @catch (NSException *e) {
+            done(@{@"ok": @NO, @"type": @"relays", @"items": @[], @"error": e.reason ?: @"解析中转站列表失败"});
         }
-        NSDictionary *payload = @{
-            @"ok": @YES,
-            @"type": @"relays",
-            @"total": NumberOrNil(root[@"total"]) ?: @(clean.count),
-            @"items": clean,
-        };
-        [gAuxCacheLock lock];
-        gRelaysCache = @{@"at": [NSDate date], @"payload": payload};
-        [gAuxCacheLock unlock];
-        done(payload);
     });
 }
 
@@ -2185,6 +2209,27 @@ static NSString *const kVerifyObserverJS = @"(function(){\n"
 
 @end
 
+#pragma mark - 原生透明标题栏拖曳区（修复 WKWebView 全尺寸窗口无法拖动）
+
+@interface HubTitlebarDragView : NSView
+@end
+
+@implementation HubTitlebarDragView
+
+- (BOOL)mouseDownCanMoveWindow {
+    return YES;
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    if (event.clickCount == 2) {
+        [self.window performZoom:nil];
+        return;
+    }
+    [self.window performWindowDragWithEvent:event];
+}
+
+@end
+
 #pragma mark - 应用
 
 @interface AppDelegate : NSObject <NSApplicationDelegate, WKNavigationDelegate>
@@ -2224,8 +2269,25 @@ static NSString *const kVerifyObserverJS = @"(function(){\n"
     self.window.title = @"AI 卡网聚合搜索";
     self.window.titleVisibility = NSWindowTitleHidden;
     self.window.titlebarAppearsTransparent = YES;
+    self.window.movableByWindowBackground = YES;
     self.window.minSize = NSMakeSize(1020, 640);
-    self.window.contentView = self.webView;
+
+    NSView *container = [[NSView alloc] initWithFrame:frame];
+    container.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+
+    self.webView.frame = container.bounds;
+    self.webView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [container addSubview:self.webView];
+
+    // 顶部 28px 原生透明标题栏拖曳条（避让左侧 76px 交通灯，支持拖动窗口 + 双击缩放）
+    CGFloat barH = 28.0;
+    CGFloat leftPad = 76.0;
+    HubTitlebarDragView *dragBar = [[HubTitlebarDragView alloc]
+        initWithFrame:NSMakeRect(leftPad, frame.size.height - barH, frame.size.width - leftPad, barH)];
+    dragBar.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+    [container addSubview:dragBar positioned:NSWindowAbove relativeTo:self.webView];
+
+    self.window.contentView = container;
     [self.window center];
     [self.window makeKeyAndOrderFront:nil];
 
@@ -2469,6 +2531,22 @@ int main(int argc, const char *argv[]) {
             if (argc > 4) snap.theme = [NSString stringWithUTF8String:argv[4]];
             [snap start];
             [NSApp run];
+            return 0;
+        }
+
+        if (argc > 2 && strcmp(argv[1], "--test-channels") == 0) {
+            NSString *kind = [NSString stringWithUTF8String:argv[2]];
+            void (^finish)(NSDictionary *) = ^(NSDictionary *payload) {
+                NSData *data = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+                printf("%s\n", [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] UTF8String]);
+                CFRunLoopStop(CFRunLoopGetMain());
+            };
+            if ([kind isEqualToString:@"relays"]) {
+                FetchRelaysDirectory(YES, finish);
+            } else {
+                FetchSuppliersDirectory(YES, finish);
+            }
+            CFRunLoopRun();
             return 0;
         }
 
