@@ -26,7 +26,7 @@ static RE_SCRIPT_JSON: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?is)<script[^>]*type="application/json"[^>]*>(.*?)</script>"#).unwrap()
 });
 static RE_SUSPECT_BAIT: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)补差价|专拍|拍前联系|改价|运费链接|测试链接|测试商品|优惠码|折扣码|8折优惠|7折优惠|仅咨询|联系客服下单|1元链接|定金|押金").unwrap()
+    Regex::new(r"(?i)补差价|专拍|拍前联系|改价|运费链接|测试链接|测试商品|优惠码|折扣码|8折优惠|7折优惠|仅咨询|联系客服下单|1元链接|定金|押金|仅.*教程|文字教程|不含账号|纯教程|教学视频|攻略文档").unwrap()
 });
 static RE_HTML_TAGS: Lazy<Regex> = Lazy::new(|| Regex::new(r"<[^>]+>").unwrap());
 static RE_TG_TITLE: Lazy<Regex> = Lazy::new(|| {

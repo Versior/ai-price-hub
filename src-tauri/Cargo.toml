@@ -1,6 +1,6 @@
 [package]
 name = "ai-price-hub"
-version = "4.0.0"
+version = "4.1.0"
 description = "AI Price Hub — 跨平台 AI 卡网聚合比价与五重防封实价同步客户端"
 authors = ["Versior"]
 license-file = "../LICENSE"

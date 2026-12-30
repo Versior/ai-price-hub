@@ -1,7 +1,7 @@
 {
   "name": "ai-price-hub-ui",
   "private": true,
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "AI Price Hub — Cross-platform AI card-shop aggregator with anti-ban live price verification",
   "license": "LicenseRef-MITNC-1.1",
   "author": "Versior",

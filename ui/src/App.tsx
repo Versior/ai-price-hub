@@ -100,14 +100,7 @@ import type {
   VerifyResult,
 } from '@/types';
 
-const TIER_OPTIONS = [
-  { label: '全部', value: 0 },
-  { label: '1x', value: 1 },
-  { label: '2x', value: 2 },
-  { label: '5x', value: 5 },
-  { label: '10x', value: 10 },
-  { label: '20x', value: 20 },
-];
+const KNOWN_TIERS = [1, 2, 3, 5, 10, 20] as const;
 const SOURCE_ORDER = ['ldxp', 'lowb', 'shuka', 'priceai', 'cardnav', 'aiprobe', 'business'];
 const CHANNEL_FILTER_KEYS = ['ldxp', 'tg', 'lowb', 'shuka', 'priceai', 'cardnav', 'aiprobe'] as const;
 const VIEW_TABS = ['卡网比价', '行情趋势', 'TG / 货源', 'API 中转'];
@@ -150,7 +143,8 @@ export default function App() {
   const [checkingTgUrl, setCheckingTgUrl] = React.useState<string | null>(null);
 
   // 筛选状态（即时响应控件，列表通过 useDeferredValue 异步平滑刷新）
-  const [tierIdx, setTierIdx] = React.useState(0);
+  // tierFilter: 0 = 全部, >0 = 具体倍率(1/2/3/5/10/20), -1 = 仅无倍率常规商品
+  const [tierFilter, setTierFilter] = React.useState(0);
   const [sourceFilter, setSourceFilter] = React.useState('');
   const [onlyStock, setOnlyStock] = React.useState(true);
   const [businessOnly, setBusinessOnly] = React.useState(false);
@@ -204,6 +198,7 @@ export default function App() {
     setFromCache(!!payload.cached);
     if (payload.shield) setShield(payload.shield);
     setNowSec(Math.floor(Date.now() / 1000));
+    setTierFilter(0);
     setSourceFilter((prev) => {
       if (!prev) return '';
       if (prev === 'tg') return list.some((r) => isTgOffer(r)) ? prev : '';
@@ -297,8 +292,31 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [query, triggerSearch]);
 
+  // 根据当前搜索结果动态生成真实存在的倍率选项（无倍率商品搜索如 gemini 时自动隐藏倍率栏）
+  const tierOptions = React.useMemo(() => {
+    const present = new Set<number>();
+    let hasUntiered = false;
+    for (const r of items) {
+      if (r.tier > 0) present.add(r.tier);
+      else hasUntiered = true;
+    }
+    if (present.size === 0) return [] as Array<{ label: string; value: number }>;
+    const opts: Array<{ label: string; value: number }> = [{ label: '全部', value: 0 }];
+    for (const t of KNOWN_TIERS) {
+      if (present.has(t)) opts.push({ label: `${t}x`, value: t });
+    }
+    if (hasUntiered) opts.push({ label: '常规', value: -1 });
+    return opts;
+  }, [items]);
+
+  const hasBusinessOffers = React.useMemo(() => items.some((r) => Boolean(r.business)), [items]);
+  const hasWebOffers = React.useMemo(
+    () => items.some((r) => /只能用网页|无法使用\s*codex|不能用\s*codex/i.test(r.title)),
+    [items]
+  );
+
   // 使用 useDeferredValue 让滑块/开关 0ms 瞬时动画，过滤与虚拟列表在下一帧无阻塞更新
-  const deferredTierIdx = React.useDeferredValue(tierIdx);
+  const deferredTierFilter = React.useDeferredValue(tierFilter);
   const deferredSource = React.useDeferredValue(sourceFilter);
   const deferredOnlyStock = React.useDeferredValue(onlyStock);
   const deferredBusiness = React.useDeferredValue(businessOnly);
@@ -313,7 +331,7 @@ export default function App() {
   const deferredSub = React.useDeferredValue(subQuery);
   const deferredSort = React.useDeferredValue(sortMode);
 
-  const selectedTier = TIER_OPTIONS[deferredTierIdx]?.value ?? 0;
+  const selectedTier = deferredTierFilter > 0 ? deferredTierFilter : 0;
 
   // 先按除「渠道」外的全部条件过滤，用于精确统计各渠道实时商品数
   const filteredBase = React.useMemo(() => {
@@ -323,11 +341,16 @@ export default function App() {
 
     return items.filter((r) => {
       if (deferredHideGone && r.listed === false) return false;
-      if (selectedTier && r.tier !== selectedTier) return false;
+      if (deferredTierFilter > 0 && r.tier !== deferredTierFilter) return false;
+      if (deferredTierFilter === -1 && r.tier !== 0) return false;
       if (deferredOnlyFavs && !favorites[r.url.toLowerCase()]) return false;
       if (deferredOnlyStock && !r.in_stock) return false;
-      if (deferredBusiness && !r.business) return false;
-      if (deferredDropWeb && /只能用网页|无法使用\s*codex|不能用\s*codex/i.test(r.title)) {
+      if (deferredBusiness && hasBusinessOffers && !r.business) return false;
+      if (
+        deferredDropWeb &&
+        hasWebOffers &&
+        /只能用网页|无法使用\s*codex|不能用\s*codex/i.test(r.title)
+      ) {
         return false;
       }
       if (deferredDropSuspect && r.suspect) return false;
@@ -351,11 +374,13 @@ export default function App() {
     items,
     favorites,
     deferredHideGone,
-    selectedTier,
+    deferredTierFilter,
     deferredOnlyFavs,
     deferredOnlyStock,
     deferredBusiness,
+    hasBusinessOffers,
     deferredDropWeb,
+    hasWebOffers,
     deferredDropSuspect,
     deferredOnlyLong,
     deferredOnlyFresh,
@@ -421,7 +446,7 @@ export default function App() {
   // 切换过滤条件时自动回到列表顶部
   React.useEffect(() => {
     scrollParentRef.current?.scrollTo({ top: 0 });
-  }, [selectedTier, deferredSource, deferredOnlyFavs, deferredSort]);
+  }, [deferredTierFilter, deferredSource, deferredOnlyFavs, deferredSort]);
 
   const rowEstimate = settings.density === 'compact' ? 62 : 84;
   const rowVirtualizer = useVirtualizer({
@@ -604,7 +629,7 @@ export default function App() {
   }, []);
 
   const resetFilters = React.useCallback(() => {
-    setTierIdx(0);
+    setTierFilter(0);
     setSourceFilter('');
     setOnlyStock(true);
     setBusinessOnly(false);
@@ -1194,34 +1219,42 @@ export default function App() {
               </div>
             </div>
 
-            {/* 第 2 行：倍率 + 紧凑过滤胶囊开关 + TG 货源目录 */}
+            {/* 第 2 行：自适应倍率（仅当当前结果含倍率商品时显示） + 紧凑过滤胶囊开关 + TG 货源目录 */}
             <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--border)] pt-1.5">
-              <div className="flex items-center gap-1.5 mr-1">
-                <span className="text-[11.5px] font-medium text-[var(--muted)]">倍率</span>
-                <LiquidSegmented
-                  options={TIER_OPTIONS.map((o) => o.label)}
-                  value={tierIdx}
-                  onChange={setTierIdx}
-                  aria-label="倍率筛选"
-                />
-              </div>
+              {tierOptions.length > 0 && (
+                <div className="flex items-center gap-1.5 mr-1">
+                  <span className="text-[11.5px] font-medium text-[var(--muted)]">倍率</span>
+                  <LiquidSegmented
+                    options={tierOptions.map((o) => o.label)}
+                    value={Math.max(
+                      0,
+                      tierOptions.findIndex((o) => o.value === tierFilter)
+                    )}
+                    onChange={(idx) => setTierFilter(tierOptions[idx]?.value ?? 0)}
+                    aria-label="倍率筛选"
+                  />
+                </div>
+              )}
 
               {(
                 [
-                  { label: '只看有货', checked: onlyStock, toggle: () => setOnlyStock((v) => !v) },
-                  { label: '排网页版', checked: dropWeb, toggle: () => setDropWeb((v) => !v) },
+                  { label: '只看有货', checked: onlyStock, toggle: () => setOnlyStock((v) => !v), show: true },
+                  { label: '排网页版', checked: dropWeb, toggle: () => setDropWeb((v) => !v), show: hasWebOffers },
                   {
                     label: '滤引流',
                     checked: dropSuspect,
                     toggle: () => setDropSuspect((v) => !v),
-                    title: '过滤补差价、专拍、优惠码、占位等虚假低价链接',
+                    title: '过滤补差价、专拍、优惠码、纯文字教程等非账号引流链接',
+                    show: true,
                   },
-                  { label: '长效不踢', checked: onlyLong, toggle: () => setOnlyLong((v) => !v) },
-                  { label: 'Business', checked: businessOnly, toggle: () => setBusinessOnly((v) => !v) },
-                  { label: '新鲜/实核', checked: onlyFresh, toggle: () => setOnlyFresh((v) => !v) },
-                  { label: '隐下架', checked: hideGone, toggle: () => setHideGone((v) => !v) },
-                ] as Array<{ label: string; checked: boolean; toggle: () => void; title?: string }>
-              ).map((f) => (
+                  { label: '长效不踢', checked: onlyLong, toggle: () => setOnlyLong((v) => !v), show: true },
+                  { label: 'Business', checked: businessOnly, toggle: () => setBusinessOnly((v) => !v), show: hasBusinessOffers },
+                  { label: '新鲜/实核', checked: onlyFresh, toggle: () => setOnlyFresh((v) => !v), show: true },
+                  { label: '隐下架', checked: hideGone, toggle: () => setHideGone((v) => !v), show: true },
+                ] as Array<{ label: string; checked: boolean; toggle: () => void; title?: string; show: boolean }>
+              )
+                .filter((f) => f.show)
+                .map((f) => (
                 <button
                   key={f.label}
                   type="button"
@@ -1316,7 +1349,7 @@ export default function App() {
                       <ArrowDown className="h-3 w-3 shrink-0" />
                     )}
                   </button>
-                  <div className="px-2">倍率 / 属性</div>
+                  <div className="px-2">规格 / 属性</div>
                   <button
                     type="button"
                     onClick={() => setSortMode((m) => (m === 'stock' ? 'price' : 'stock'))}
@@ -1406,7 +1439,7 @@ export default function App() {
                     <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
                   </svg>
                   <span>Versior/ai-price-hub</span>
-                  <span className="text-[10px] text-[var(--muted)] font-normal">v4.0</span>
+                  <span className="text-[10px] text-[var(--muted)] font-normal">v4.1</span>
                   <ArrowUpRight className="h-2.5 w-2.5 opacity-70" />
                 </button>
               </div>

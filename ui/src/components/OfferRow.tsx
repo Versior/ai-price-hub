@@ -219,9 +219,9 @@ export const OfferRow = React.memo(function OfferRow({
         </div>
       </div>
 
-      {/* 3. 倍率 / 属性 */}
+      {/* 3. 规格 / 属性（无倍率商品不冗余展示占位横杠） */}
       <div className="px-2 flex flex-wrap gap-1 items-center">
-        {r.tier > 0 ? (
+        {r.tier > 0 && (
           <Badge
             variant={
               r.tier >= 20
@@ -235,13 +235,16 @@ export const OfferRow = React.memo(function OfferRow({
           >
             {r.tier}x
           </Badge>
-        ) : (
-          <Badge variant="outline">—</Badge>
         )}
         {Boolean(r.business) && <Badge variant="amber">Biz</Badge>}
         {Boolean(r.suspect) && <Badge variant="rose">引流</Badge>}
         {r.warranty && <Badge variant="emerald">保{r.warranty}</Badge>}
         {(r.sources?.length || 0) > 1 && <Badge variant="outline">{r.sources!.length}源</Badge>}
+        {r.tier <= 0 &&
+          !r.business &&
+          !r.suspect &&
+          !r.warranty &&
+          (r.sources?.length || 0) <= 1 && <Badge variant="outline">常规</Badge>}
       </div>
 
       {/* 4. 库存 */}

@@ -6,7 +6,7 @@
 
 **基于 Rust + Tauri v2 的轻量、极速、自带五重防封 IP 护盾的跨平台 AI 卡网聚合比价客户端**
 
-支持 **macOS（Apple Silicon 原生 WKWebView，仅 ~4.7 MB DMG）** 与 **Windows（原生 Edge WebView2，安装包 `.msi` / `.exe`）**
+支持 **macOS（Apple Silicon & Intel）**、**Windows x64（`.msi` / `.exe`）** 与 **Linux x64（`.deb` / `.AppImage`）**
 
 <p>
   <a href="https://github.com/Versior/ai-price-hub/actions/workflows/release.yml">
@@ -14,10 +14,13 @@
   </a>
   <img src="https://img.shields.io/badge/Rust-Tauri%20v2-ea580c?style=for-the-badge&logo=rust&logoColor=white" alt="Rust + Tauri v2" />
   <a href="https://github.com/Versior/ai-price-hub/releases">
-    <img src="https://img.shields.io/badge/macOS-12%2B-0284c7?style=for-the-badge&logo=apple&logoColor=white" alt="macOS" />
+    <img src="https://img.shields.io/badge/macOS-arm64%20%7C%20x64-0284c7?style=for-the-badge&logo=apple&logoColor=white" alt="macOS" />
   </a>
   <a href="https://github.com/Versior/ai-price-hub/releases">
-    <img src="https://img.shields.io/badge/Windows-10%2F11%20x64-0284c7?style=for-the-badge&logo=windows&logoColor=white" alt="Windows" />
+    <img src="https://img.shields.io/badge/Windows-x64%20msi%2Fexe-0284c7?style=for-the-badge&logo=windows&logoColor=white" alt="Windows" />
+  </a>
+  <a href="https://github.com/Versior/ai-price-hub/releases">
+    <img src="https://img.shields.io/badge/Linux-deb%20%7C%20AppImage-0f766e?style=for-the-badge&logo=linux&logoColor=white" alt="Linux" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-MITNC--1.1-10b981?style=for-the-badge" alt="MITNC-1.1 License" />
@@ -112,14 +115,16 @@ flowchart LR
 
 前往 [**Releases 页面**](https://github.com/Versior/ai-price-hub/releases) 下载对应平台的最新安装包：
 
-- **macOS（Apple Silicon）**：
-  - 下载 `AI-Price-Hub-4.0.0-macOS-arm64.dmg`，拖入 `Applications` 文件夹即可使用。
+- **macOS（Apple Silicon & Intel）**：
+  - M 系列芯片下载 `AI-Price-Hub-*-macos-arm64.dmg`，Intel 芯片下载 `AI-Price-Hub-*-macos-x64.dmg`，拖入 `Applications` 即可使用。
   - 首次打开若系统提示未公证的本地签名应用，右键点击应用选择 **「打开」** 一次即可，或执行：
     ```bash
     xattr -dr com.apple.quarantine "/Applications/AI 卡网聚合搜索.app"
     ```
 - **Windows（Windows 10 / 11 x64）**：
-  - 下载 `.msi` 或 `.exe` 安装包（基于 Tauri v2 + 原生 Edge WebView2，轻量极速，内置简体中文安装向导）。
+  - 下载 `AI-Price-Hub-*-Windows-x64-setup.exe` 或 `AI-Price-Hub-*-Windows-x64.msi`（内置简体中文安装向导，基于系统自带 Edge WebView2 极速运行）。
+- **Linux（Ubuntu / Debian / 通用 x64）**：
+  - 下载 `AI-Price-Hub-*-Linux-x64.deb`（`sudo apt install ./AI-Price-Hub-*.deb`）或免安装 `AI-Price-Hub-*-Linux-x64.AppImage`。
 
 ---
 

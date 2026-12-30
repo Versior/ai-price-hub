@@ -360,7 +360,7 @@ export function SettingsDialog({
 
           {/* 5. 关于与开源项目 */}
           <section className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-[11.5px] text-[var(--muted)]">
-            <span>AI Price Hub v4.0 · 作者 Versior · MITNC-1.1</span>
+            <span>AI Price Hub v4.1 · 作者 Versior · MITNC-1.1</span>
             <div className="flex items-center gap-1.5">
               <Button
                 size="xs"
