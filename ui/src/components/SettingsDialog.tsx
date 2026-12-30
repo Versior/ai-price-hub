@@ -15,6 +15,7 @@ import {
   Switch,
 } from '@/components/ui/primitives';
 import { DEFAULT_SETTINGS } from '@/lib/storage';
+import { openExternalURL } from '@/lib/bridge';
 import type { AppSettings, DensityMode, SortMode, ThemeMode } from '@/types';
 
 interface SettingsDialogProps {
@@ -353,6 +354,28 @@ export function SettingsDialog({
               >
                 <Trash2 className="h-3 w-3" />
                 清收藏
+              </Button>
+            </div>
+          </section>
+
+          {/* 5. 关于与开源项目 */}
+          <section className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-[11.5px] text-[var(--muted)]">
+            <span>AI Price Hub v4.0 · 作者 Versior · MIT License</span>
+            <div className="flex items-center gap-1.5">
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => openExternalURL('https://axoxe.com/')}
+              >
+                <Globe className="h-3 w-3" />
+                axoxe.com
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => openExternalURL('https://github.com/Versior/ai-price-hub')}
+              >
+                GitHub 仓库
               </Button>
             </div>
           </section>
