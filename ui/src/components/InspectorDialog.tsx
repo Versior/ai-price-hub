@@ -42,14 +42,15 @@ interface InspectorDialogProps {
 }
 
 function PriceSparkline({ points }: { points: PricePoint[] }) {
-  if (points.length < 2) {
+  const valid = points.filter((p) => Number.isFinite(p.price) && p.price > 0);
+  if (valid.length < 2) {
     return (
       <div className="rounded-xl border border-dashed border-[var(--border)] px-3 py-4 text-center text-[12px] text-[var(--muted)]">
-        当前已记录 {points.length} 个价格快照，多次检索或核实后将自动绘制历史走势曲线
+        当前已记录 {valid.length} 个价格快照，多次检索或核实后将自动绘制历史走势曲线
       </div>
     );
   }
-  const prices = points.map((p) => p.price);
+  const prices = valid.map((p) => p.price);
   const minP = Math.min(...prices);
   const maxP = Math.max(...prices);
   const span = Math.max(0.01, maxP - minP);
@@ -58,8 +59,8 @@ function PriceSparkline({ points }: { points: PricePoint[] }) {
   const padX = 12;
   const padY = 14;
 
-  const coords = points.map((pt, i) => {
-    const x = padX + (i / (points.length - 1)) * (W - padX * 2);
+  const coords = valid.map((pt, i) => {
+    const x = padX + (i / (valid.length - 1)) * (W - padX * 2);
     const y = padY + (1 - (pt.price - minP) / span) * (H - padY * 2);
     return { x, y, pt };
   });
@@ -74,7 +75,7 @@ function PriceSparkline({ points }: { points: PricePoint[] }) {
       <div className="mb-2 flex items-center justify-between text-[11.5px] text-[var(--muted)]">
         <span className="inline-flex items-center gap-1 font-medium text-[var(--ink-secondary)]">
           <TrendingUp className="h-3.5 w-3.5 text-[var(--accent)]" />
-          本地价格走势（共 {points.length} 个记录点）
+          价格历史走势（共 {valid.length} 个记录点）
         </span>
         <span className="tabular-nums">
           最低 <strong className="text-emerald-600 dark:text-emerald-400">¥{fmtPrice(minP)}</strong> ·
