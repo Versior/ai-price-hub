@@ -47,6 +47,7 @@ import { SettingsDialog } from '@/components/SettingsDialog';
 import { CommandPalette } from '@/components/CommandPalette';
 import { ChannelsView } from '@/components/ChannelsView';
 import { MarketTrendsView } from '@/components/MarketTrendsView';
+import { HomeMarketPulse } from '@/components/HomeMarketPulse';
 import {
   MOD_KEY,
   invokeApplySettings,
@@ -1034,6 +1035,12 @@ export default function App() {
               </div>
             </div>
           </div>
+
+          {/* 首页直接可见：当前品类 30 天价格走势 + 刚刚降价速览（支持一键收起/展开全盘） */}
+          <HomeMarketPulse
+            query={query}
+            onOpenFullTrends={() => setViewIdx(1)}
+          />
 
           {/* 零卡顿筛选工具栏（GPU LiquidSegmented + Radix Switch/Select） */}
           <div className="bento-card shrink-0 rounded-2xl px-3.5 py-2.5 space-y-2">
