@@ -3,12 +3,8 @@
   "private": true,
   "version": "4.0.0",
   "description": "AI Price Hub — Cross-platform AI card-shop aggregator with anti-ban live price verification",
-  "license": "MIT",
-  "author": {
-    "name": "Versior",
-    "url": "https://axoxe.com/"
-  },
-  "homepage": "https://axoxe.com/",
+  "license": "LicenseRef-MITNC-1.1",
+  "author": "Versior",
   "repository": {
     "type": "git",
     "url": "https://github.com/Versior/ai-price-hub.git"

@@ -2,8 +2,8 @@
 name = "ai-price-hub"
 version = "4.0.0"
 description = "AI Price Hub — 跨平台 AI 卡网聚合比价与五重防封实价同步客户端"
-authors = ["Versior <https://axoxe.com/>"]
-license = "MIT"
+authors = ["Versior"]
+license-file = "../LICENSE"
 repository = "https://github.com/Versior/ai-price-hub"
 edition = "2021"
 

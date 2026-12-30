@@ -20,10 +20,7 @@
     <img src="https://img.shields.io/badge/Windows-10%2F11%20x64-0284c7?style=for-the-badge&logo=windows&logoColor=white" alt="Windows" />
   </a>
   <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-MIT-10b981?style=for-the-badge" alt="MIT License" />
-  </a>
-  <a href="https://axoxe.com/">
-    <img src="https://img.shields.io/badge/Homepage-axoxe.com-1e293b?style=for-the-badge&logo=safari&logoColor=white" alt="Homepage" />
+    <img src="https://img.shields.io/badge/License-MITNC--1.1-10b981?style=for-the-badge" alt="MITNC-1.1 License" />
   </a>
 </p>
 
@@ -176,10 +173,10 @@ cd ui && npm install && cd ..
 
 <div align="center">
 
-Made with ❤️ by [**Versior**](https://github.com/Versior) · 个人主页：[**https://axoxe.com/**](https://axoxe.com/)
+Made with ❤️ by [**Versior**](https://github.com/Versior)
 
 本项目仅做公开聚合信息只读检索，不提供下单、登录或绕过风控能力。价格与库存请以下单前店铺原页为准。
 
-基于 [**MIT License**](LICENSE) 开源发布。
+基于 [**MIT + No Capture License (MITNC-1.1)**](LICENSE)（[the-shop/mitnc](https://github.com/the-shop/mitnc)）发布。
 
 </div>

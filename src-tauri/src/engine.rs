@@ -327,7 +327,7 @@ impl HubEngine {
         let dir = cache_dir.unwrap_or_else(|| {
             dirs::cache_dir()
                 .unwrap_or_else(std::env::temp_dir)
-                .join("com.axoxe.ai-price-hub")
+                .join("com.versior.ai-price-hub")
         });
         let mut enabled = HashMap::new();
         for k in ["cardnav", "ldxp", "lowb", "aiprobe", "priceai", "shuka", "business"] {
