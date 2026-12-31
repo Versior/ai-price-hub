@@ -85,7 +85,7 @@ export const OfferRow = React.memo(function OfferRow({
   const effStock = effectiveStock(r);
   const unitPrice = effectiveUnitPrice(r);
   const delivBadge = deliveryModeBadge(r.delivery_mode);
-  const warrantyBadge = warrantyDaysLabel(r.warranty_days, r.warranty);
+  const warrantyBadge = warrantyDaysLabel(r.warranty_days, r.warranty, r.warranty_hours);
   const priceChanged =
     Boolean(r.verified) &&
     typeof r.real_price === 'number' &&

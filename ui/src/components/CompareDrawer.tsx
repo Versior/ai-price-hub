@@ -117,7 +117,7 @@ export function CompareDrawer({
               const u = effectiveUnitPrice(it);
               const stk = effectiveStock(it);
               const deliv = deliveryModeBadge(it.delivery_mode);
-              const war = warrantyDaysLabel(it.warranty_days, it.warranty);
+              const war = warrantyDaysLabel(it.warranty_days, it.warranty, it.warranty_hours);
               const fresh = getFreshness(it, nowSec);
               const trust = shopTrust[shopTrustKey(it)];
               const isBestPrice = Math.abs(p - minPrice) < 0.01;

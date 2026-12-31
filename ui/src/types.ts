@@ -20,6 +20,7 @@ export interface OfferItem {
   suspect?: boolean;
   warranty?: string;
   warranty_days?: number;
+  warranty_hours?: number;
   delivery?: string;
   delivery_mode?: 'account' | 'proxy' | 'invite' | 'seat' | string;
   unit_price?: number;

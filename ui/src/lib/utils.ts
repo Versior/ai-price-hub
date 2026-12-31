@@ -132,11 +132,16 @@ export function deliveryModeBadge(
   }
 }
 
-export function warrantyDaysLabel(days?: number, raw?: string): { text: string; bad: boolean } | null {
+export function warrantyDaysLabel(
+  days?: number,
+  raw?: string,
+  hours?: number
+): { text: string; bad: boolean } | null {
+  if (typeof days === 'number' && days < 0) return { text: '无质保', bad: true };
+  if (typeof hours === 'number' && hours > 0) return { text: `保${hours}h`, bad: false };
   if (typeof days === 'number') {
-    if (days < 0) return { text: '无质保', bad: true };
     if (days === 0) return { text: '保首登', bad: false };
-    if (days === 1) return { text: '保24h', bad: false };
+    if (days === 1) return { text: '保1天', bad: false };
     if (days >= 365) return { text: '翻车包补', bad: false };
     return { text: `保${days}天`, bad: false };
   }

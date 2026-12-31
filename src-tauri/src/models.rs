@@ -32,6 +32,8 @@ pub struct Offer {
     pub warranty: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warranty_days: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warranty_hours: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delivery: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

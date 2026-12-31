@@ -43,6 +43,9 @@ static RE_DELIVERY_ACCOUNT: Lazy<Regex> = Lazy::new(|| {
 static RE_DELIVERY_SEAT: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)席位|拼车|上车|母号|头车|车位|合租|团队位|拉人").unwrap()
 });
+static RE_WARRANTY_DISCLAIMER: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(?:不(?:包|提供)?(?:质保|保修|售后)|无(?:法)?质保)\s*(?:降智|限流|负载|封号|被封|掉号|被踢|风控|翻车|额度|速度|次数|429|变笨|降级|ban|封禁|锁号|异常)").unwrap()
+});
 static RE_WARRANTY_NO: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)无(?:任何)?质保|不(?:包|提供)?质保|无(?:任何)?售后|不包售后|质保0|零质保").unwrap()
 });
@@ -57,6 +60,12 @@ static RE_WARRANTY_DAYS: Lazy<Regex> = Lazy::new(|| {
 });
 static RE_WARRANTY_HOURS: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)(?:质保|包|保)\s*(\d{1,3})\s*(?:小时|h)").unwrap()
+});
+static RE_WARRANTY_CN_HOURS: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?:质保|包|保)\s*([一二两三四五六七八九十])\s*个?小时").unwrap()
+});
+static RE_WARRANTY_CN_DAYS: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?:质保|包|保)\s*([一二两三四五六七八九十])\s*天").unwrap()
 });
 static RE_HTML_TAGS: Lazy<Regex> = Lazy::new(|| Regex::new(r"<[^>]+>").unwrap());
 static RE_TG_TITLE: Lazy<Regex> = Lazy::new(|| {
@@ -123,45 +132,85 @@ pub fn parse_delivery_mode(title: &str) -> Option<String> {
     None
 }
 
-pub fn parse_warranty_days(title: &str, warranty: Option<&str>) -> Option<i32> {
-    let hay = match warranty {
+fn parse_cn_digit(s: &str) -> Option<i32> {
+    match s {
+        "一" => Some(1),
+        "二" | "两" => Some(2),
+        "三" => Some(3),
+        "四" => Some(4),
+        "五" => Some(5),
+        "六" => Some(6),
+        "七" => Some(7),
+        "八" => Some(8),
+        "九" => Some(9),
+        "十" => Some(10),
+        _ => None,
+    }
+}
+
+/// 解析质保时长，返回 `(warranty_days, warranty_hours)`：
+/// - `warranty_days`: `-1` 无质保，`0` 保首登，`>=1` 有质保天数（小时级质保同样记 `1` 以便「仅质保」筛选）
+/// - `warranty_hours`: 明确为小时级质保时记录精确小时数（如 `1h` / `2h` / `12h` / `24h`）
+pub fn parse_warranty(title: &str, warranty: Option<&str>) -> (Option<i32>, Option<i32>) {
+    let raw_hay = match warranty {
         Some(w) if !w.trim().is_empty() => format!("{title} 质保{w}"),
         _ => title.to_string(),
     };
-    if RE_WARRANTY_NO.is_match(&hay) {
-        return Some(-1);
-    }
+    // 先剥离免责限定（如“不质保降智限流负载”），避免把局部免责误判为整单“无质保”
+    let hay = RE_WARRANTY_DISCLAIMER.replace_all(&raw_hay, " ");
+
+    // 1. 优先识别明确的正向质保时长，避免被其他条款误杀
     if RE_WARRANTY_LONG.is_match(&hay) {
-        return Some(365);
+        return (Some(365), None);
     }
     if let Some(c) = RE_WARRANTY_MONTHS.captures(&hay) {
         if let Ok(m) = c[1].parse::<i32>() {
             if m > 0 && m <= 24 {
-                return Some(m * 30);
+                return (Some(m * 30), None);
             }
         }
     }
     if hay.contains("月保") || hay.contains("包月") || hay.contains("质保一个月") {
-        return Some(30);
+        return (Some(30), None);
     }
     if let Some(c) = RE_WARRANTY_DAYS.captures(&hay) {
         if let Ok(d) = c[1].parse::<i32>() {
             if d > 0 && d <= 365 {
-                return Some(d);
+                return (Some(d), None);
             }
+        }
+    }
+    if let Some(c) = RE_WARRANTY_CN_DAYS.captures(&hay) {
+        if let Some(d) = parse_cn_digit(&c[1]) {
+            return (Some(d), None);
         }
     }
     if let Some(c) = RE_WARRANTY_HOURS.captures(&hay) {
         if let Ok(h) = c[1].parse::<i32>() {
-            if h > 0 {
-                return Some(((h + 23) / 24).max(1));
+            if h > 0 && h <= 720 {
+                let days = ((h + 23) / 24).max(1);
+                let hrs = if h <= 48 { Some(h) } else { None };
+                return (Some(days), hrs);
             }
         }
     }
-    if hay.contains("首登") {
-        return Some(0);
+    if let Some(c) = RE_WARRANTY_CN_HOURS.captures(&hay) {
+        if let Some(h) = parse_cn_digit(&c[1]) {
+            return (Some(1), Some(h));
+        }
     }
-    None
+    if hay.contains("首登") {
+        return (Some(0), None);
+    }
+    // 2. 没有正向质保时长且命中真正的整单无质保声明时，才标为 -1
+    if RE_WARRANTY_NO.is_match(&hay) {
+        return (Some(-1), None);
+    }
+    (None, None)
+}
+
+pub fn parse_warranty_days(title: &str, warranty: Option<&str>) -> Option<i32> {
+    parse_warranty(title, warranty).0
 }
 
 pub fn is_business_query(query: &str) -> bool {
@@ -260,7 +309,7 @@ fn make_offer(
 
     let tier = tier_of(&clean_title);
     let delivery_mode = parse_delivery_mode(&clean_title);
-    let warranty_days = parse_warranty_days(&clean_title, None);
+    let (warranty_days, warranty_hours) = parse_warranty(&clean_title, None);
     let unit_price = calc_unit_price(price, tier);
 
     Some(Offer {
@@ -285,6 +334,7 @@ fn make_offer(
         suspect,
         warranty: None,
         warranty_days,
+        warranty_hours,
         delivery: None,
         delivery_mode,
         unit_price,
@@ -361,6 +411,9 @@ pub fn merge_offers(all: Vec<Offer>) -> Vec<Offer> {
         }
         if winner.warranty_days.is_none() {
             winner.warranty_days = loser.warranty_days;
+        }
+        if winner.warranty_hours.is_none() {
+            winner.warranty_hours = loser.warranty_hours;
         }
         if winner.delivery.is_none() {
             winner.delivery = loser.delivery;
@@ -554,7 +607,12 @@ impl HubEngine {
 
     pub fn get_disk_snapshot(&self, query: &str) -> Option<SearchResponse> {
         let key = query.trim().to_lowercase();
-        let entry = self.disk_snapshots.lock().unwrap().get(&key).cloned()?;
+        let mut entry = self.disk_snapshots.lock().unwrap().get(&key).cloned()?;
+        for it in &mut entry.items {
+            let (wd, wh) = parse_warranty(&it.title, it.warranty.as_deref());
+            it.warranty_days = wd;
+            it.warranty_hours = wh;
+        }
         Some(SearchResponse {
             items: self.overlay_verified(entry.items),
             status: entry.status,
@@ -1150,7 +1208,9 @@ impl HubEngine {
                 let w = val_str(it.get("warranty"));
                 if !w.is_empty() {
                     if made.warranty_days.is_none() {
-                        made.warranty_days = parse_warranty_days(&made.title, Some(&w));
+                        let (wd, wh) = parse_warranty(&made.title, Some(&w));
+                        made.warranty_days = wd;
+                        made.warranty_hours = wh;
                     }
                     made.warranty = Some(w);
                 }
@@ -2064,12 +2124,22 @@ mod tests {
             Some("seat".to_string())
         );
 
-        assert_eq!(parse_warranty_days("无任何质保！", None), Some(-1));
-        assert_eq!(parse_warranty_days("质保首登", None), Some(0));
-        assert_eq!(parse_warranty_days("质保24小时Plus订阅", None), Some(1));
-        assert_eq!(parse_warranty_days("质保30天包补", None), Some(30));
-        assert_eq!(parse_warranty_days("质保3个月", None), Some(90));
-        assert_eq!(parse_warranty_days("翻车包补长效车", None), Some(365));
+        assert_eq!(parse_warranty("无任何质保！", None), (Some(-1), None));
+        assert_eq!(parse_warranty("质保首登", None), (Some(0), None));
+        assert_eq!(parse_warranty("质保24小时Plus订阅", None), (Some(1), Some(24)));
+        assert_eq!(
+            parse_warranty("Team 10X | 质保2H 只质保封号 封空间", None),
+            (Some(1), Some(2))
+        );
+        assert_eq!(
+            parse_warranty("【质保1小时】不质保降智限流负载，默认降智", None),
+            (Some(1), Some(1))
+        );
+        assert_eq!(parse_warranty("质保一小时 支持Codex", None), (Some(1), Some(1)));
+        assert_eq!(parse_warranty("不质保降智限流，默认降智", None), (None, None));
+        assert_eq!(parse_warranty("质保30天包补", None), (Some(30), None));
+        assert_eq!(parse_warranty("质保3个月", None), (Some(90), None));
+        assert_eq!(parse_warranty("翻车包补长效车", None), (Some(365), None));
 
         let of = make_offer(
             "ldxp",
