@@ -11,7 +11,6 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RAW = os.path.join(ROOT, "resources", "icon_raw.png")
-OUT_1024 = os.path.join(ROOT, "resources", "icon_1024.png")
 TAURI_ICONS = os.path.join(ROOT, "src-tauri", "icons")
 DOCS_ICON = os.path.join(ROOT, "docs", "assets", "icon-v4.png")
 UI_ICON = os.path.join(ROOT, "ui", "src", "assets", "app-icon.png")
@@ -93,13 +92,11 @@ def main():
     mac_1024 = compose_macos_icon(raw_im)
     win_512 = compose_windows_icon(raw_im)
 
-    os.makedirs(os.path.dirname(OUT_1024), exist_ok=True)
     os.makedirs(TAURI_ICONS, exist_ok=True)
     os.makedirs(os.path.dirname(DOCS_ICON), exist_ok=True)
     os.makedirs(os.path.dirname(UI_ICON), exist_ok=True)
 
-    # 1. Master 1024x1024 PNGs
-    mac_1024.save(OUT_1024, "PNG", optimize=True)
+    # 1. Master 1024x1024 PNG
     mac_1024.save(os.path.join(TAURI_ICONS, "icon.png"), "PNG", optimize=True)
 
     # 2. Tauri PNG sizes
