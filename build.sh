@@ -1,5 +1,5 @@
 #!/bin/bash
-# AI Price Hub v4.0 (Rust + Tauri v2) 统一构建脚本
+# AI Price Hub v5.0 (Rust + Tauri v2) 统一构建脚本
 # 用法：
 #   ./build.sh              编译 Rust + React 并打包当前平台安装包（macOS: .app/.dmg）
 #   ./build.sh --install    编译后同步安装到 ~/Applications/AI 卡网聚合搜索.app 并刷新注册表

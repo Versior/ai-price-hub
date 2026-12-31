@@ -1,6 +1,6 @@
 [package]
 name = "ai-price-hub"
-version = "4.1.0"
+version = "5.0.0"
 description = "AI Price Hub — 跨平台 AI 卡网聚合比价与五重防封实价同步客户端"
 authors = ["Versior"]
 license-file = "../LICENSE"
@@ -15,7 +15,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }

@@ -30,8 +30,14 @@ pub struct Offer {
     pub suspect: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warranty: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warranty_days: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delivery: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit_price: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stale_days: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -97,6 +103,21 @@ pub struct ShieldStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchResponse {
+    pub items: Vec<Offer>,
+    pub status: HashMap<String, SourceStatus>,
+    pub cached: bool,
+    pub fetched_at: String,
+    pub shield: ShieldStatus,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchStreamChunk {
+    pub seq: u64,
+    pub query: String,
+    pub done_sources: usize,
+    pub total_sources: usize,
+    pub finished: bool,
+    pub from_snapshot: bool,
     pub items: Vec<Offer>,
     pub status: HashMap<String, SourceStatus>,
     pub cached: bool,

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "AI 卡网聚合搜索",
-  "version": "4.1.0",
+  "version": "5.0.0",
   "identifier": "com.versior.ai-price-hub",
   "build": {
     "beforeDevCommand": "npm run dev",

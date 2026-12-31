@@ -14,9 +14,12 @@ use url::Url;
 
 const UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const AGG_COOLDOWN_SECS: f64 = 600.0;
+const AUTH_COOLDOWN_SECS: f64 = 3600.0;
 const SEARCH_CACHE_TTL: Duration = Duration::from_secs(180);
 const AUX_CACHE_TTL: Duration = Duration::from_secs(300);
 const BIZ_CACHE_TTL: Duration = Duration::from_secs(180);
+const SNAPSHOT_MAX_QUERIES: usize = 10;
+const SNAPSHOT_MAX_ITEMS: usize = 260;
 
 static RE_SPACES: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s+").unwrap());
 static RE_TIER: Lazy<Regex> = Lazy::new(|| {
@@ -27,6 +30,33 @@ static RE_SCRIPT_JSON: Lazy<Regex> = Lazy::new(|| {
 });
 static RE_SUSPECT_BAIT: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)补差价|专拍|拍前联系|改价|运费链接|测试链接|测试商品|优惠码|折扣码|8折优惠|7折优惠|仅咨询|联系客服下单|1元链接|定金|押金|仅.*教程|文字教程|不含账号|纯教程|教学视频|攻略文档").unwrap()
+});
+static RE_DELIVERY_PROXY: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)仅反代|无账密|sub2|cpa格式|仅提供sub|仅token|反代接口|api反代|纯反代").unwrap()
+});
+static RE_DELIVERY_INVITE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)激活链接|代充|直充|代付|邀请链接|卡密兑换|老号升级|帮升级|自备号|官方订阅代").unwrap()
+});
+static RE_DELIVERY_ACCOUNT: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)成品号|独享号|独享账号|独立账号|带原邮|含邮箱|可改密|账密|独立成品|一手号").unwrap()
+});
+static RE_DELIVERY_SEAT: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)席位|拼车|上车|母号|头车|车位|合租|团队位|拉人").unwrap()
+});
+static RE_WARRANTY_NO: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)无(?:任何)?质保|不(?:包|提供)?质保|无(?:任何)?售后|不包售后|质保0|零质保").unwrap()
+});
+static RE_WARRANTY_LONG: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)永久质保|翻车包补|包补到底|用到死|全期质保|质保全程").unwrap()
+});
+static RE_WARRANTY_MONTHS: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?:质保|包|保)\s*(\d{1,2})\s*个?月").unwrap()
+});
+static RE_WARRANTY_DAYS: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?:质保|包|保)\s*(\d{1,3})\s*天").unwrap()
+});
+static RE_WARRANTY_HOURS: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(?:质保|包|保)\s*(\d{1,3})\s*(?:小时|h)").unwrap()
 });
 static RE_HTML_TAGS: Lazy<Regex> = Lazy::new(|| Regex::new(r"<[^>]+>").unwrap());
 static RE_TG_TITLE: Lazy<Regex> = Lazy::new(|| {
@@ -75,6 +105,80 @@ pub fn tier_of(title: &str) -> i32 {
         }
     }
     best
+}
+
+pub fn parse_delivery_mode(title: &str) -> Option<String> {
+    if RE_DELIVERY_PROXY.is_match(title) {
+        return Some("proxy".to_string());
+    }
+    if RE_DELIVERY_INVITE.is_match(title) {
+        return Some("invite".to_string());
+    }
+    if RE_DELIVERY_ACCOUNT.is_match(title) {
+        return Some("account".to_string());
+    }
+    if RE_DELIVERY_SEAT.is_match(title) {
+        return Some("seat".to_string());
+    }
+    None
+}
+
+pub fn parse_warranty_days(title: &str, warranty: Option<&str>) -> Option<i32> {
+    let hay = match warranty {
+        Some(w) if !w.trim().is_empty() => format!("{title} 质保{w}"),
+        _ => title.to_string(),
+    };
+    if RE_WARRANTY_NO.is_match(&hay) {
+        return Some(-1);
+    }
+    if RE_WARRANTY_LONG.is_match(&hay) {
+        return Some(365);
+    }
+    if let Some(c) = RE_WARRANTY_MONTHS.captures(&hay) {
+        if let Ok(m) = c[1].parse::<i32>() {
+            if m > 0 && m <= 24 {
+                return Some(m * 30);
+            }
+        }
+    }
+    if hay.contains("月保") || hay.contains("包月") || hay.contains("质保一个月") {
+        return Some(30);
+    }
+    if let Some(c) = RE_WARRANTY_DAYS.captures(&hay) {
+        if let Ok(d) = c[1].parse::<i32>() {
+            if d > 0 && d <= 365 {
+                return Some(d);
+            }
+        }
+    }
+    if let Some(c) = RE_WARRANTY_HOURS.captures(&hay) {
+        if let Ok(h) = c[1].parse::<i32>() {
+            if h > 0 {
+                return Some(((h + 23) / 24).max(1));
+            }
+        }
+    }
+    if hay.contains("首登") {
+        return Some(0);
+    }
+    None
+}
+
+pub fn is_business_query(query: &str) -> bool {
+    let q = query.trim().to_lowercase();
+    q.contains("team")
+        || q.contains("business")
+        || q.contains("codex")
+        || q.contains("gpt")
+        || q.contains("openai")
+}
+
+fn calc_unit_price(price: f64, tier: i32) -> Option<f64> {
+    if tier > 1 && price > 0.0 {
+        Some(((price / tier as f64) * 100.0).round() / 100.0)
+    } else {
+        None
+    }
 }
 
 pub fn parse_timestamp(raw: &str) -> (String, i64) {
@@ -154,6 +258,11 @@ fn make_offer(
         .and_then(|u| u.host_str().map(|h| h.to_lowercase()))
         .unwrap_or_default();
 
+    let tier = tier_of(&clean_title);
+    let delivery_mode = parse_delivery_mode(&clean_title);
+    let warranty_days = parse_warranty_days(&clean_title, None);
+    let unit_price = calc_unit_price(price, tier);
+
     Some(Offer {
         source: source.to_string(),
         sources: vec![source.to_string()],
@@ -171,11 +280,14 @@ fn make_offer(
         updated_ts,
         category: category.to_string(),
         in_stock,
-        tier: tier_of(&clean_title),
+        tier,
         business,
         suspect,
         warranty: None,
+        warranty_days,
         delivery: None,
+        delivery_mode,
+        unit_price,
         stale_days: None,
         freshness: None,
         min_qty: None,
@@ -247,9 +359,16 @@ pub fn merge_offers(all: Vec<Offer>) -> Vec<Offer> {
         if winner.warranty.is_none() {
             winner.warranty = loser.warranty;
         }
+        if winner.warranty_days.is_none() {
+            winner.warranty_days = loser.warranty_days;
+        }
         if winner.delivery.is_none() {
             winner.delivery = loser.delivery;
         }
+        if winner.delivery_mode.is_none() {
+            winner.delivery_mode = loser.delivery_mode;
+        }
+        winner.unit_price = calc_unit_price(winner.price, winner.tier);
         if winner.lowb_id.is_none() {
             winner.lowb_id = loser.lowb_id;
         }
@@ -259,6 +378,7 @@ pub fn merge_offers(all: Vec<Offer>) -> Vec<Offer> {
     order.into_iter().filter_map(|k| merged.remove(&k)).collect()
 }
 
+#[derive(Clone)]
 struct SearchCacheEntry {
     at: Instant,
     fetched_at: String,
@@ -280,14 +400,24 @@ enum HttpOutcome {
     Err(String),
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct DiskSnapshotEntry {
+    fetched_at: String,
+    saved_ts: i64,
+    items: Vec<Offer>,
+    status: HashMap<String, SourceStatus>,
+}
+
 pub struct HubEngine {
     pub shield: Arc<AntiBanShield>,
+    cache_dir: PathBuf,
     cfg: RwLock<RuntimeConfig>,
     host_locks: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
     last_hit: Mutex<HashMap<String, Instant>>,
-    agg_cool: Mutex<HashMap<String, Instant>>,
+    agg_cool: Mutex<HashMap<String, (Instant, f64)>>,
 
     search_cache: Mutex<HashMap<String, SearchCacheEntry>>,
+    disk_snapshots: Mutex<HashMap<String, DiskSnapshotEntry>>,
     biz_cache: Mutex<Option<(Instant, Vec<Offer>)>>,
     priceai_cache: Mutex<Option<(Instant, String, Vec<Value>)>>,
     shuka_cache: Mutex<Option<(Instant, Vec<Value>)>>,
@@ -330,13 +460,21 @@ impl HubEngine {
                 .join("com.versior.ai-price-hub")
         });
         let mut enabled = HashMap::new();
-        for k in ["cardnav", "ldxp", "lowb", "aiprobe", "priceai", "shuka", "business"] {
+        for k in ["cardnav", "ldxp", "lowb", "priceai", "shuka", "business"] {
             enabled.insert(k.to_string(), true);
         }
+        // aiprobe 上游当前需要鉴权 (HTTP 401)，默认关闭避免无意义报错，可在设置中手动开启
+        enabled.insert("aiprobe".to_string(), false);
         let client = build_http_client("system", "");
+        let snap_path = dir.join("search_snapshots.json");
+        let loaded_snaps: HashMap<String, DiskSnapshotEntry> = std::fs::read_to_string(&snap_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
 
         Self {
-            shield: Arc::new(AntiBanShield::new(dir)),
+            shield: Arc::new(AntiBanShield::new(dir.clone())),
+            cache_dir: dir,
             cfg: RwLock::new(RuntimeConfig {
                 enabled_sources: enabled,
                 max_pages: 3,
@@ -348,6 +486,7 @@ impl HubEngine {
             last_hit: Mutex::new(HashMap::new()),
             agg_cool: Mutex::new(HashMap::new()),
             search_cache: Mutex::new(HashMap::new()),
+            disk_snapshots: Mutex::new(loaded_snaps),
             biz_cache: Mutex::new(None),
             priceai_cache: Mutex::new(None),
             shuka_cache: Mutex::new(None),
@@ -385,10 +524,10 @@ impl HubEngine {
     pub fn agg_cooldown_snapshot(&self) -> HashMap<String, i64> {
         let mut out = HashMap::new();
         let mut g = self.agg_cool.lock().unwrap();
-        g.retain(|h, t| {
+        g.retain(|h, (t, dur)| {
             let el = t.elapsed().as_secs_f64();
-            if el < AGG_COOLDOWN_SECS {
-                out.insert(h.clone(), (AGG_COOLDOWN_SECS - el).ceil() as i64);
+            if el < *dur {
+                out.insert(h.clone(), (*dur - el).ceil() as i64);
                 true
             } else {
                 false
@@ -403,14 +542,76 @@ impl HubEngine {
 
     fn agg_cooldown_remain(&self, host: &str) -> i64 {
         let mut g = self.agg_cool.lock().unwrap();
-        if let Some(t) = g.get(host) {
+        if let Some((t, dur)) = g.get(host) {
             let el = t.elapsed().as_secs_f64();
-            if el < AGG_COOLDOWN_SECS {
-                return (AGG_COOLDOWN_SECS - el).ceil() as i64;
+            if el < *dur {
+                return (*dur - el).ceil() as i64;
             }
             g.remove(host);
         }
         0
+    }
+
+    pub fn get_disk_snapshot(&self, query: &str) -> Option<SearchResponse> {
+        let key = query.trim().to_lowercase();
+        let entry = self.disk_snapshots.lock().unwrap().get(&key).cloned()?;
+        Some(SearchResponse {
+            items: self.overlay_verified(entry.items),
+            status: entry.status,
+            cached: true,
+            fetched_at: entry.fetched_at,
+            shield: self.shield_snapshot(),
+        })
+    }
+
+    fn save_disk_snapshot(
+        &self,
+        key: &str,
+        fetched_at: &str,
+        items: &[Offer],
+        status: &HashMap<String, SourceStatus>,
+    ) {
+        let mut trimmed: Vec<Offer> = items.iter().take(SNAPSHOT_MAX_ITEMS).cloned().collect();
+        // 优先保留有效在售且价格较低的前 N 条，确保下次冷启动瞬开最有价值的结果
+        trimmed.sort_by(|a, b| {
+            let ga = if a.in_stock { 0 } else { 1 };
+            let gb = if b.in_stock { 0 } else { 1 };
+            ga.cmp(&gb).then_with(|| {
+                a.price
+                    .partial_cmp(&b.price)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+        });
+        let entry = DiskSnapshotEntry {
+            fetched_at: fetched_at.to_string(),
+            saved_ts: Local::now().timestamp(),
+            items: trimmed,
+            status: status.clone(),
+        };
+        let serialized = {
+            let mut map = self.disk_snapshots.lock().unwrap();
+            map.insert(key.to_string(), entry);
+            while map.len() > SNAPSHOT_MAX_QUERIES {
+                if let Some(oldest) = map
+                    .iter()
+                    .min_by_key(|(_, v)| v.saved_ts)
+                    .map(|(k, _)| k.clone())
+                {
+                    map.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
+            serde_json::to_string(&*map).ok()
+        };
+        if let Some(json) = serialized {
+            let _ = std::fs::create_dir_all(&self.cache_dir);
+            let tmp = self.cache_dir.join("search_snapshots.json.tmp");
+            let dst = self.cache_dir.join("search_snapshots.json");
+            if std::fs::write(&tmp, json).is_ok() {
+                let _ = std::fs::rename(&tmp, &dst);
+            }
+        }
     }
 
     fn host_lock(&self, host: &str) -> Arc<AsyncMutex<()>> {
@@ -484,8 +685,18 @@ impl HubEngine {
         };
 
         let code = resp.status().as_u16();
+        if code == 401 {
+            self.agg_cool
+                .lock()
+                .unwrap()
+                .insert(host, (Instant::now(), AUTH_COOLDOWN_SECS));
+            return HttpOutcome::Err("接口需鉴权 (HTTP 401)，已自动退避 60 分钟".to_string());
+        }
         if matches!(code, 403 | 428 | 429) {
-            self.agg_cool.lock().unwrap().insert(host, Instant::now());
+            self.agg_cool
+                .lock()
+                .unwrap()
+                .insert(host, (Instant::now(), AGG_COOLDOWN_SECS));
             return HttpOutcome::Throttled(AGG_COOLDOWN_SECS as i64);
         }
         if code >= 400 {
@@ -938,6 +1149,9 @@ impl HubEngine {
             ) {
                 let w = val_str(it.get("warranty"));
                 if !w.is_empty() {
+                    if made.warranty_days.is_none() {
+                        made.warranty_days = parse_warranty_days(&made.title, Some(&w));
+                    }
                     made.warranty = Some(w);
                 }
                 if !delivery.is_empty() {
@@ -992,19 +1206,58 @@ impl HubEngine {
             .collect()
     }
 
-    pub async fn search_all(self: &Arc<Self>, query: &str, force: bool) -> SearchResponse {
+    pub async fn search_stream<F>(
+        self: &Arc<Self>,
+        seq: u64,
+        query: &str,
+        force: bool,
+        mut on_chunk: F,
+    ) -> SearchResponse
+    where
+        F: FnMut(SearchStreamChunk),
+    {
         let key = query.trim().to_lowercase();
         if !force {
-            if let Some(entry) = self.search_cache.lock().unwrap().get(&key) {
+            if let Some(entry) = self.search_cache.lock().unwrap().get(&key).cloned() {
                 if entry.at.elapsed() < SEARCH_CACHE_TTL {
-                    return SearchResponse {
-                        items: self.overlay_verified(entry.items.clone()),
-                        status: entry.status.clone(),
+                    let resp = SearchResponse {
+                        items: self.overlay_verified(entry.items),
+                        status: entry.status,
                         cached: true,
-                        fetched_at: entry.fetched_at.clone(),
+                        fetched_at: entry.fetched_at,
                         shield: self.shield_snapshot(),
                     };
+                    on_chunk(SearchStreamChunk {
+                        seq,
+                        query: query.to_string(),
+                        done_sources: resp.status.len(),
+                        total_sources: resp.status.len(),
+                        finished: true,
+                        from_snapshot: false,
+                        items: resp.items.clone(),
+                        status: resp.status.clone(),
+                        cached: true,
+                        fetched_at: resp.fetched_at.clone(),
+                        shield: resp.shield.clone(),
+                    });
+                    return resp;
                 }
+            }
+            // SWR 策略：若存在本地磁盘快照，0ms 先推送旧快照实现冷启动瞬开
+            if let Some(snap) = self.get_disk_snapshot(query) {
+                on_chunk(SearchStreamChunk {
+                    seq,
+                    query: query.to_string(),
+                    done_sources: 0,
+                    total_sources: 1,
+                    finished: false,
+                    from_snapshot: true,
+                    items: snap.items,
+                    status: snap.status,
+                    cached: true,
+                    fetched_at: snap.fetched_at,
+                    shield: snap.shield,
+                });
             }
         }
 
@@ -1013,12 +1266,14 @@ impl HubEngine {
             (cfg.enabled_sources.clone(), cfg.max_pages)
         };
 
-        let mut handles = Vec::new();
-        let spawn_src = |name: &'static str,
-                         fut: std::pin::Pin<
+        let mut join_set: tokio::task::JoinSet<(&'static str, Vec<Offer>, SourceStatus)> =
+            tokio::task::JoinSet::new();
+        let spawn_into = |js: &mut tokio::task::JoinSet<(&'static str, Vec<Offer>, SourceStatus)>,
+                          name: &'static str,
+                          fut: std::pin::Pin<
             Box<dyn std::future::Future<Output = (Vec<Offer>, bool, i64, String)> + Send>,
         >| {
-            tokio::spawn(async move {
+            js.spawn(async move {
                 let t0 = Instant::now();
                 let (offers, throttled, cd, err) = fut.await;
                 let ms = t0.elapsed().as_millis() as u64;
@@ -1039,79 +1294,106 @@ impl HubEngine {
                     ms,
                 };
                 (name, offers, st)
-            })
+            });
         };
 
-        if *enabled.get("cardnav").unwrap_or(&true) {
+        if *enabled.get("shuka").unwrap_or(&true) {
             let me = Arc::clone(self);
             let q = query.to_string();
-            let cp = (max_p + 1).min(5);
-            handles.push(spawn_src("cardnav", Box::pin(async move { me.fetch_cardnav(&q, cp).await })));
-        }
-        if *enabled.get("ldxp").unwrap_or(&true) {
-            let me = Arc::clone(self);
-            let q = query.to_string();
-            handles.push(spawn_src("ldxp", Box::pin(async move { me.fetch_ldxp(&q, max_p).await })));
-        }
-        if *enabled.get("lowb").unwrap_or(&true) {
-            let me = Arc::clone(self);
-            let q = query.to_string();
-            handles.push(spawn_src("lowb", Box::pin(async move { me.fetch_lowb(&q, max_p).await })));
-        }
-        if *enabled.get("aiprobe").unwrap_or(&true) {
-            let me = Arc::clone(self);
-            let q = query.to_string();
-            handles.push(spawn_src("aiprobe", Box::pin(async move { me.fetch_aiprobe(&q, max_p).await })));
-        }
-        if *enabled.get("business").unwrap_or(&true) {
-            let me = Arc::clone(self);
-            handles.push(spawn_src("business", Box::pin(async move { me.fetch_business(force).await })));
+            spawn_into(&mut join_set, "shuka", Box::pin(async move { me.fetch_shuka(&q, force).await }));
         }
         if *enabled.get("priceai").unwrap_or(&true) {
             let me = Arc::clone(self);
             let q = query.to_string();
-            handles.push(spawn_src("priceai", Box::pin(async move { me.fetch_priceai(&q, force).await })));
+            spawn_into(&mut join_set, "priceai", Box::pin(async move { me.fetch_priceai(&q, force).await }));
         }
-        if *enabled.get("shuka").unwrap_or(&true) {
+        if *enabled.get("ldxp").unwrap_or(&true) {
             let me = Arc::clone(self);
             let q = query.to_string();
-            handles.push(spawn_src("shuka", Box::pin(async move { me.fetch_shuka(&q, force).await })));
+            spawn_into(&mut join_set, "ldxp", Box::pin(async move { me.fetch_ldxp(&q, max_p).await }));
+        }
+        if *enabled.get("lowb").unwrap_or(&true) {
+            let me = Arc::clone(self);
+            let q = query.to_string();
+            spawn_into(&mut join_set, "lowb", Box::pin(async move { me.fetch_lowb(&q, max_p).await }));
+        }
+        if *enabled.get("cardnav").unwrap_or(&true) {
+            let me = Arc::clone(self);
+            let q = query.to_string();
+            let cp = (max_p + 1).min(5);
+            spawn_into(&mut join_set, "cardnav", Box::pin(async move { me.fetch_cardnav(&q, cp).await }));
+        }
+        if *enabled.get("aiprobe").unwrap_or(&false) {
+            let me = Arc::clone(self);
+            let q = query.to_string();
+            spawn_into(&mut join_set, "aiprobe", Box::pin(async move { me.fetch_aiprobe(&q, max_p).await }));
+        }
+        // 仅在搜索 Team / Business / Codex / GPT 相关词时触发 Business 通道，避免搜 Gemini/Claude 白排队
+        if *enabled.get("business").unwrap_or(&true) && is_business_query(query) {
+            let me = Arc::clone(self);
+            spawn_into(&mut join_set, "business", Box::pin(async move { me.fetch_business(force).await }));
         }
 
+        let total_sources = join_set.len();
+        let mut done_sources = 0usize;
         let mut all = Vec::new();
         let mut status = HashMap::new();
-        for h in handles {
-            if let Ok((name, offers, st)) = h.await {
+
+        while let Some(res) = join_set.join_next().await {
+            done_sources += 1;
+            if let Ok((name, offers, st)) = res {
                 all.extend(offers);
                 status.insert(name.to_string(), st);
             }
+            let finished = done_sources >= total_sources;
+            let merged_now = merge_offers(all.clone());
+            let stamp_now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+            let overlaid = self.overlay_verified(merged_now.clone());
+
+            if finished {
+                {
+                    let mut cache = self.search_cache.lock().unwrap();
+                    cache.insert(
+                        key.clone(),
+                        SearchCacheEntry {
+                            at: Instant::now(),
+                            fetched_at: stamp_now.clone(),
+                            items: merged_now.clone(),
+                            status: status.clone(),
+                        },
+                    );
+                    if cache.len() > 40 {
+                        if let Some(oldest) = cache
+                            .iter()
+                            .min_by_key(|(_, v)| v.at)
+                            .map(|(k, _)| k.clone())
+                        {
+                            cache.remove(&oldest);
+                        }
+                    }
+                }
+                if !merged_now.is_empty() {
+                    self.save_disk_snapshot(&key, &stamp_now, &merged_now, &status);
+                }
+            }
+
+            on_chunk(SearchStreamChunk {
+                seq,
+                query: query.to_string(),
+                done_sources,
+                total_sources,
+                finished,
+                from_snapshot: false,
+                items: overlaid,
+                status: status.clone(),
+                cached: false,
+                fetched_at: stamp_now,
+                shield: self.shield_snapshot(),
+            });
         }
 
         let merged = merge_offers(all);
         let stamp = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
-
-        {
-            let mut cache = self.search_cache.lock().unwrap();
-            cache.insert(
-                key,
-                SearchCacheEntry {
-                    at: Instant::now(),
-                    fetched_at: stamp.clone(),
-                    items: merged.clone(),
-                    status: status.clone(),
-                },
-            );
-            if cache.len() > 40 {
-                if let Some(oldest) = cache
-                    .iter()
-                    .min_by_key(|(_, v)| v.at)
-                    .map(|(k, _)| k.clone())
-                {
-                    cache.remove(&oldest);
-                }
-            }
-        }
-
         SearchResponse {
             items: self.overlay_verified(merged),
             status,
@@ -1119,6 +1401,10 @@ impl HubEngine {
             fetched_at: stamp,
             shield: self.shield_snapshot(),
         }
+    }
+
+    pub async fn search_all(self: &Arc<Self>, query: &str, force: bool) -> SearchResponse {
+        self.search_stream(0, query, force, |_| {}).await
     }
 
     // ── 多渠道目录：TG / 供货频道 + 在线 API 中转站 + TG 公开预览验真 ──
@@ -1756,6 +2042,104 @@ mod tests {
             _ => panic!("expected WAF circuit breaker"),
         }
 
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn test_delivery_mode_and_warranty_and_unit_price() {
+        assert_eq!(
+            parse_delivery_mode("【仅反代无账密】codex PLUS/Team2X 仅提供sub2/cpa格式"),
+            Some("proxy".to_string())
+        );
+        assert_eq!(
+            parse_delivery_mode("Gemini12个月Plus激活链接|需要绑卡"),
+            Some("invite".to_string())
+        );
+        assert_eq!(
+            parse_delivery_mode("ChatGPT Plus 独享成品号 带原邮可改密"),
+            Some("account".to_string())
+        );
+        assert_eq!(
+            parse_delivery_mode("Team 10x 旗舰大头车席位"),
+            Some("seat".to_string())
+        );
+
+        assert_eq!(parse_warranty_days("无任何质保！", None), Some(-1));
+        assert_eq!(parse_warranty_days("质保首登", None), Some(0));
+        assert_eq!(parse_warranty_days("质保24小时Plus订阅", None), Some(1));
+        assert_eq!(parse_warranty_days("质保30天包补", None), Some(30));
+        assert_eq!(parse_warranty_days("质保3个月", None), Some(90));
+        assert_eq!(parse_warranty_days("翻车包补长效车", None), Some(365));
+
+        let of = make_offer(
+            "ldxp",
+            "Team 10x 独享成品号 质保30天",
+            Some(45.0),
+            Some(12),
+            "良心小店",
+            "https://wzyp.cn/item/xyz123",
+            "2026-12-30T10:00:00Z",
+            "Team",
+            true,
+        )
+        .unwrap();
+        assert_eq!(of.tier, 10);
+        assert_eq!(of.unit_price, Some(4.5));
+        assert_eq!(of.delivery_mode.as_deref(), Some("account"));
+        assert_eq!(of.warranty_days, Some(30));
+    }
+
+    #[test]
+    fn test_tutorial_bait_and_business_query_guard() {
+        assert!(is_suspect_bait("Gemini登陆教程（仅文字教程，不含账号，不含客服指导）"));
+        assert!(is_business_query("team 5x"));
+        assert!(is_business_query("codex"));
+        assert!(!is_business_query("gemini"));
+        assert!(!is_business_query("claude max"));
+    }
+
+    #[test]
+    fn test_parse_ldxp_offer_fixture_and_disk_snapshot() {
+        let raw = serde_json::json!({
+            "name": "Team 5x 长效车 质保30天",
+            "price": 32.5,
+            "stockCount": 8,
+            "stockStatus": "normal",
+            "shopName": "测试店",
+            "itemUrl": "https://www.16688.com.cn/item/998877",
+            "updatedAt": "2026-12-30T12:00:00Z",
+            "category": "ChatGPT",
+            "telegram": "@test_shop"
+        });
+        let of = HubEngine::parse_ldxp_offer(&raw).expect("ldxp fixture should parse");
+        assert_eq!(of.shop_host, "www.16688.com.cn");
+        assert_eq!(of.tier, 5);
+        assert_eq!(of.unit_price, Some(6.5));
+        assert_eq!(of.warranty_days, Some(30));
+        assert_eq!(of.telegram.as_deref(), Some("@test_shop"));
+
+        let tmp = std::env::temp_dir().join(format!("aph_snap_test_{}", rand::random::<u64>()));
+        let eng1 = HubEngine::new(Some(tmp.clone()));
+        let mut st = HashMap::new();
+        st.insert(
+            "ldxp".to_string(),
+            SourceStatus {
+                count: 1,
+                ok: true,
+                throttled: false,
+                cooldown: 0,
+                error: String::new(),
+                ms: 120,
+            },
+        );
+        eng1.save_disk_snapshot("team", "2026-12-30 20:00:00", &[of.clone()], &st);
+
+        // Reload engine from disk and confirm instant SWR snapshot recovery
+        let eng2 = HubEngine::new(Some(tmp.clone()));
+        let snap = eng2.get_disk_snapshot("TEAM").expect("disk snapshot should reload");
+        assert_eq!(snap.items.len(), 1);
+        assert_eq!(snap.items[0].price, 32.5);
+        assert!(snap.cached);
         let _ = std::fs::remove_dir_all(tmp);
     }
 }

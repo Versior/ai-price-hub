@@ -35,8 +35,8 @@ const SOURCE_LABELS: Array<{ key: keyof AppSettings['sources']; name: string; de
   { key: 'priceai', name: 'priceai', desc: 'Price Radar 公开快照（刷新极快，5分钟复用）' },
   { key: 'shuka', name: 'shuka', desc: '数卡星球公开精选现货 JSON（带质保天数，5分钟复用）' },
   { key: 'cardnav', name: 'cardnav', desc: 'CardNav 市场（限流较严，遇验证自动冷却）' },
-  { key: 'aiprobe', name: 'aiprobe', desc: 'AIProbe 目录接口' },
-  { key: 'business', name: 'business', desc: 'Business 专属通道（3分钟复用缓存）' },
+  { key: 'aiprobe', name: 'aiprobe', desc: 'AIProbe 目录接口（当前上游需鉴权 HTTP 401，默认关闭）' },
+  { key: 'business', name: 'business', desc: 'Business 专属通道（仅搜索 Team/Business/Codex 时按需触发）' },
 ];
 
 export function SettingsDialog({
@@ -360,7 +360,7 @@ export function SettingsDialog({
 
           {/* 5. 关于与开源项目 */}
           <section className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-[11.5px] text-[var(--muted)]">
-            <span>AI Price Hub v4.1 · 作者 Versior · MITNC-1.1</span>
+            <span>AI Price Hub v5.0 · 作者 Versior · MITNC-1.1</span>
             <div className="flex items-center gap-1.5">
               <Button
                 size="xs"

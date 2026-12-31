@@ -19,7 +19,10 @@ export interface OfferItem {
   business: boolean;
   suspect?: boolean;
   warranty?: string;
+  warranty_days?: number;
   delivery?: string;
+  delivery_mode?: 'account' | 'proxy' | 'invite' | 'seat' | string;
+  unit_price?: number;
   stale_days?: number;
   freshness?: string;
   min_qty?: number;
@@ -74,6 +77,15 @@ export interface BridgePayload {
   shield?: ShieldStatus;
 }
 
+export interface SearchStreamChunk extends BridgePayload {
+  seq: number;
+  query: string;
+  done_sources: number;
+  total_sources: number;
+  finished: boolean;
+  from_snapshot: boolean;
+}
+
 export interface VerifyResult {
   ok: boolean;
   url: string;
@@ -93,8 +105,49 @@ export interface VerifyResult {
 }
 
 export type ThemeMode = 'system' | 'light' | 'dark';
-export type SortMode = 'price' | 'new' | 'stock' | 'verified';
+export type SortMode = 'price' | 'unit' | 'trust' | 'new' | 'stock' | 'verified';
 export type DensityMode = 'comfortable' | 'compact';
+
+export interface ShopTrustRecord {
+  key: string;
+  shopName: string;
+  status: 'trusted' | 'blocked';
+  note?: string;
+  updatedAt: number;
+}
+
+export interface FilterPreset {
+  id: string;
+  name: string;
+  query: string;
+  tierFilter?: number;
+  sourceFilter?: string;
+  onlyStock?: boolean;
+  dropWeb?: boolean;
+  dropProxy?: boolean;
+  onlyAccount?: boolean;
+  onlyWarranty?: boolean;
+  dropSuspect?: boolean;
+  onlyLong?: boolean;
+  pmin?: string;
+  pmax?: string;
+  subQuery?: string;
+  sortMode?: SortMode;
+}
+
+export interface WatchRule {
+  id: string;
+  query: string;
+  maxPrice: number;
+  tier?: number;
+  dropProxy?: boolean;
+  onlyWarranty?: boolean;
+  enabled: boolean;
+  lastTriggeredPrice?: number;
+  lastTriggeredAt?: number;
+  lastTriggeredTitle?: string;
+  lastTriggeredUrl?: string;
+}
 
 export interface AppSettings {
   defaultQuery: string;
@@ -263,32 +316,6 @@ export interface ProductHistoryResponse {
 
 declare global {
   interface Window {
-    webkit?: {
-      messageHandlers?: {
-        search?: { postMessage: (msg: { q: string; force?: boolean }) => void };
-        verify?: { postMessage: (msg: { url: string }) => void };
-        shield?: { postMessage: (msg: { action: 'get' | 'clear_cache' }) => void };
-        settings?: { postMessage: (msg: Partial<AppSettings>) => void };
-        channels?: { postMessage: (msg: { type: 'tg' | 'relays'; force?: boolean }) => void };
-        tgPreview?: { postMessage: (msg: { url: string }) => void };
-        openExternal?: { postMessage: (msg: { url: string }) => void };
-      };
-    };
-    // Windows WebView2 Go Bind 桥接函数
-    hubWinSearch?: (q: string, force: boolean) => void;
-    hubWinVerify?: (url: string) => void;
-    hubWinShield?: (action: string) => void;
-    hubWinSettings?: (json: string) => void;
-    hubWinChannels?: (type: string, force: boolean) => void;
-    hubWinTgPreview?: (url: string) => void;
-    hubWinOpenExternal?: (url: string) => void;
-    // 统一原生 → 前端回调
-    hubRender?: (payload: BridgePayload) => void;
-    hubError?: (msg: string) => void;
-    hubVerifyResult?: (res: VerifyResult) => void;
-    hubShield?: (shield: ShieldStatus) => void;
-    hubChannels?: (payload: ChannelsPayload) => void;
-    hubTgPreview?: (res: TgPreviewResult) => void;
     hubForceRefresh?: () => void;
     hubSearch?: (q: string, force?: boolean) => void;
     hubOpenSettings?: () => void;

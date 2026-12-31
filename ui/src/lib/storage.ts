@@ -1,10 +1,52 @@
-import type { AppSettings, FavoriteRecord, OfferItem, PricePoint } from '@/types';
+import type {
+  AppSettings,
+  FavoriteRecord,
+  FilterPreset,
+  OfferItem,
+  PricePoint,
+  ShopTrustRecord,
+  WatchRule,
+} from '@/types';
 import { effectivePrice, effectiveStock, fmtPrice } from '@/lib/utils';
 
 const SETTINGS_KEY = 'aph_settings_v3';
 const FAVS_KEY = 'aph_favorites_v3';
 const HISTORY_KEY = 'aph_price_history_v3';
 const SEARCH_HIST_KEY = 'aph_search_history_v3';
+const SHOP_TRUST_KEY = 'aph_shop_trust_v1';
+const PRESETS_KEY = 'aph_filter_presets_v1';
+const WATCH_RULES_KEY = 'aph_watch_rules_v1';
+
+export const DEFAULT_PRESETS: FilterPreset[] = [
+  {
+    id: 'preset-codex-long',
+    name: 'Codex 账密长效',
+    query: 'team',
+    onlyStock: true,
+    dropProxy: true,
+    dropWeb: true,
+    onlyLong: true,
+    pmin: '12',
+    sortMode: 'unit',
+  },
+  {
+    id: 'preset-warranty-30d',
+    name: '30天质保优选',
+    query: 'team',
+    onlyStock: true,
+    dropProxy: true,
+    onlyWarranty: true,
+    sortMode: 'price',
+  },
+  {
+    id: 'preset-claude-pro',
+    name: 'Claude 现货比价',
+    query: 'claude',
+    onlyStock: true,
+    dropSuspect: true,
+    sortMode: 'price',
+  },
+];
 
 export const DEFAULT_SETTINGS: AppSettings = {
   defaultQuery: 'team',
@@ -17,7 +59,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     cardnav: true,
     ldxp: true,
     lowb: true,
-    aiprobe: true,
+    aiprobe: false,
     priceai: true,
     shuka: true,
     business: true,
@@ -198,6 +240,61 @@ export function exportAsCSV(rows: OfferItem[], query: string): void {
     .slice(0, 10)}.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function loadShopTrust(): Record<string, ShopTrustRecord> {
+  try {
+    const raw = localStorage.getItem(SHOP_TRUST_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveShopTrust(map: Record<string, ShopTrustRecord>): void {
+  try {
+    localStorage.setItem(SHOP_TRUST_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadFilterPresets(): FilterPreset[] {
+  try {
+    const raw = localStorage.getItem(PRESETS_KEY);
+    if (!raw) return DEFAULT_PRESETS;
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) && arr.length > 0 ? arr : DEFAULT_PRESETS;
+  } catch {
+    return DEFAULT_PRESETS;
+  }
+}
+
+export function saveFilterPresets(list: FilterPreset[]): void {
+  try {
+    localStorage.setItem(PRESETS_KEY, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadWatchRules(): WatchRule[] {
+  try {
+    const raw = localStorage.getItem(WATCH_RULES_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveWatchRules(list: WatchRule[]): void {
+  try {
+    localStorage.setItem(WATCH_RULES_KEY, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
 }
 
 export function formatMarkdownTable(rows: OfferItem[]): string {

@@ -1,5 +1,4 @@
 import * as React from 'react';
-import { animate } from 'framer-motion';
 
 interface NumberTickerProps {
   value: number;
@@ -9,7 +8,7 @@ interface NumberTickerProps {
   className?: string;
 }
 
-/** MagicUI + Emil Kowalski 风格：GPU 轻量数字滚动，尊重 prefers-reduced-motion */
+/** 零依赖原生 requestAnimationFrame 数字缓动，尊重 prefers-reduced-motion */
 export function NumberTicker({
   value,
   decimals = 0,
@@ -31,12 +30,18 @@ export function NumberTicker({
       setDisplay(value);
       return;
     }
-    const ctrl = animate(from, value, {
-      duration: 0.35,
-      ease: [0.22, 1, 0.36, 1],
-      onUpdate: (latest) => setDisplay(latest),
-    });
-    return () => ctrl.stop();
+    let rafId = 0;
+    const duration = 320;
+    const start = performance.now();
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / duration);
+      // ease-out-expo approximation
+      const eased = t === 1 ? 1 : 1 - Math.pow(2, -10 * t);
+      setDisplay(from + (value - from) * eased);
+      if (t < 1) rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
   }, [value]);
 
   const formatted =

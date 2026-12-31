@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
   AppSettings,
   BridgePayload,
@@ -7,6 +8,7 @@ import type {
   MarketCatalogResponse,
   MarketChangesResponse,
   ProductHistoryResponse,
+  SearchStreamChunk,
   ShieldStatus,
   TgPreviewResult,
   VerifyResult,
@@ -33,6 +35,44 @@ export async function invokeSearch(q: string, force = false): Promise<BridgePayl
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || '搜索失败');
   return data;
+}
+
+export async function invokeSearchStream(
+  seq: number,
+  q: string,
+  force = false
+): Promise<BridgePayload> {
+  if (isTauriRuntime()) {
+    return invoke<BridgePayload>('search_stream', { seq, q, force });
+  }
+  return invokeSearch(q, force);
+}
+
+export async function invokeGetSnapshot(q: string): Promise<BridgePayload | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    return await invoke<BridgePayload | null>('get_search_snapshot', { q });
+  } catch {
+    return null;
+  }
+}
+
+export async function listenSearchChunk(
+  cb: (chunk: SearchStreamChunk) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<SearchStreamChunk>('search-chunk', (ev) => {
+    if (ev.payload) cb(ev.payload);
+  });
+}
+
+export async function invokeNativeNotify(title: string, body: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke('send_native_notification', { title, body });
+  } catch {
+    // ignore
+  }
 }
 
 export async function invokeVerify(url: string): Promise<VerifyResult> {

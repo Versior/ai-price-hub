@@ -7,6 +7,7 @@ use crate::engine::HubEngine;
 use crate::models::*;
 use std::sync::Arc;
 use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 struct AppState {
@@ -20,6 +21,32 @@ async fn search_all(
     force: Option<bool>,
 ) -> Result<SearchResponse, String> {
     Ok(state.engine.search_all(&q, force.unwrap_or(false)).await)
+}
+
+#[tauri::command]
+async fn search_stream(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    seq: u64,
+    q: String,
+    force: Option<bool>,
+) -> Result<SearchResponse, String> {
+    let app_clone = app.clone();
+    let resp = state
+        .engine
+        .search_stream(seq, &q, force.unwrap_or(false), move |chunk| {
+            let _ = app_clone.emit("search-chunk", chunk);
+        })
+        .await;
+    Ok(resp)
+}
+
+#[tauri::command]
+async fn get_search_snapshot(
+    state: State<'_, AppState>,
+    q: String,
+) -> Result<Option<SearchResponse>, String> {
+    Ok(state.engine.get_disk_snapshot(&q))
 }
 
 #[tauri::command]
@@ -122,6 +149,59 @@ fn open_external(url: String) -> Result<(), String> {
     Ok(())
 }
 
+/// 跨平台轻量系统原生通知（用于盯盘降价/补货提醒，零重型外部插件依赖）
+#[tauri::command]
+fn send_native_notification(title: String, body: String) -> Result<(), String> {
+    let safe_title = title.replace(['"', '\\', '\n', '\r'], " ");
+    let safe_body = body.replace(['"', '\\', '\n', '\r'], " ");
+
+    #[cfg(target_os = "macos")]
+    {
+        let script = format!(
+            "display notification \"{}\" with title \"{}\"",
+            safe_body, safe_title
+        );
+        let _ = std::process::Command::new("osascript")
+            .args(["-e", &script])
+            .spawn();
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("notify-send")
+            .args([&safe_title, &safe_body])
+            .spawn();
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let ps = format!(
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
+             $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); \
+             $nodes = $xml.GetElementsByTagName('text'); \
+             $nodes.Item(0).AppendChild($xml.CreateTextNode('{}')) | Out-Null; \
+             $nodes.Item(1).AppendChild($xml.CreateTextNode('{}')) | Out-Null; \
+             $toast = [Windows.UI.Notifications.ToastNotification]::new($xml); \
+             [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('AI Price Hub').Show($toast);",
+            safe_title.replace('\'', " "),
+            safe_body.replace('\'', " ")
+        );
+        let _ = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
+            .spawn();
+    }
+
+    Ok(())
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
 pub fn run() {
     let engine = Arc::new(HubEngine::new(None));
 
@@ -175,6 +255,47 @@ pub fn run() {
                 .build()?;
             app.set_menu(menu)?;
 
+            // 原生系统托盘常驻（点击呼出主窗口，右键含刷新与退出）
+            let tray_show = MenuItemBuilder::with_id("tray_show", "显示主窗口").build(app)?;
+            let tray_refresh = MenuItemBuilder::with_id("tray_refresh", "立即刷新行情").build(app)?;
+            let tray_quit = MenuItemBuilder::with_id("tray_quit", "退出 AI Price Hub").build(app)?;
+            let tray_menu = MenuBuilder::new(app)
+                .items(&[&tray_show, &tray_refresh])
+                .separator()
+                .item(&tray_quit)
+                .build()?;
+
+            let mut tray_builder = TrayIconBuilder::with_id("main-tray")
+                .tooltip("AI Price Hub — AI 卡网聚合搜索")
+                .menu(&tray_menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app_handle, event| match event.id().as_ref() {
+                    "tray_show" => show_main_window(app_handle),
+                    "tray_refresh" => {
+                        show_main_window(app_handle);
+                        if let Some(win) = app_handle.get_webview_window("main") {
+                            let _ = win.eval("window.hubForceRefresh && window.hubForceRefresh()");
+                        }
+                    }
+                    "tray_quit" => app_handle.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_main_window(tray.app_handle());
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            let _ = tray_builder.build(app);
+
             app.on_menu_event(|app_handle, event| {
                 let id = event.id().as_ref();
                 if let Some(win) = app_handle.get_webview_window("main") {
@@ -192,6 +313,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             search_all,
+            search_stream,
+            get_search_snapshot,
             verify_offer,
             get_shield,
             clear_verify_cache,
@@ -203,6 +326,7 @@ pub fn run() {
             fetch_market_changes,
             fetch_product_history,
             open_external,
+            send_native_notification,
         ])
         .run(tauri::generate_context!())
         .expect("error while running AI Price Hub");

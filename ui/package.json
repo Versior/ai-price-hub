@@ -1,7 +1,7 @@
 {
   "name": "ai-price-hub-ui",
   "private": true,
-  "version": "4.1.0",
+  "version": "5.0.0",
   "description": "AI Price Hub — Cross-platform AI card-shop aggregator with anti-ban live price verification",
   "license": "LicenseRef-MITNC-1.1",
   "author": "Versior",
@@ -24,7 +24,6 @@
     "@tauri-apps/api": "^2.13.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "framer-motion": "^12.16.0",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",

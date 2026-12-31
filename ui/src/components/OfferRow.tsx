@@ -1,11 +1,14 @@
 import * as React from 'react';
 import {
+  Ban,
   CheckCircle2,
   Clock,
   Copy,
-  ExternalLink,
+  LineChart,
   Loader2,
+  Scale,
   Send,
+  ShieldCheck,
   Star,
   Store,
   TrendingDown,
@@ -14,28 +17,41 @@ import {
 import { Badge, Button } from '@/components/ui/primitives';
 import {
   cn,
+  deliveryModeBadge,
   effectivePrice,
   effectiveStock,
+  effectiveUnitPrice,
   fmtPrice,
   getFreshness,
   hasSourceSpread,
   hostFromURL,
   safeHttpURL,
   sourceDisplayName,
+  warrantyDaysLabel,
 } from '@/lib/utils';
-import type { DensityMode, FavoriteRecord, OfferItem } from '@/types';
+import type { DensityMode, FavoriteRecord, OfferItem, ShopTrustRecord } from '@/types';
 
 export const OFFER_GRID_COLS =
-  'grid-cols-[minmax(320px,1fr)_124px_88px_72px_156px_154px]';
+  'grid-cols-[minmax(300px,1fr)_122px_118px_68px_164px_180px]';
 
 interface OfferRowProps {
   item: OfferItem;
   density: DensityMode;
   nowSec: number;
+  isSelected: boolean;
   isVerifying: boolean;
   anyVerifying: boolean;
   blockTip: string | null;
   favorite?: FavoriteRecord;
+  shopTrust?: ShopTrustRecord;
+  hasHistory: boolean;
+  isCompared: boolean;
+  onSelect: () => void;
+  onFilterByHost: (host: string) => void;
+  onFilterByShop: (shop: string) => void;
+  onMarkShop: (item: OfferItem, status: 'trusted' | 'blocked') => void;
+  onToggleCompare: (item: OfferItem) => void;
+  onOpenHistory: (item: OfferItem) => void;
   onToggleFavorite: (item: OfferItem) => void;
   onVerify: (item: OfferItem) => void;
   onCopy: (url: string) => void;
@@ -46,10 +62,20 @@ export const OfferRow = React.memo(function OfferRow({
   item: r,
   density,
   nowSec,
+  isSelected,
   isVerifying,
   anyVerifying,
   blockTip,
   favorite,
+  shopTrust,
+  hasHistory,
+  isCompared,
+  onSelect,
+  onFilterByHost,
+  onFilterByShop,
+  onMarkShop,
+  onToggleCompare,
+  onOpenHistory,
   onToggleFavorite,
   onVerify,
   onCopy,
@@ -57,6 +83,9 @@ export const OfferRow = React.memo(function OfferRow({
 }: OfferRowProps) {
   const effPrice = effectivePrice(r);
   const effStock = effectiveStock(r);
+  const unitPrice = effectiveUnitPrice(r);
+  const delivBadge = deliveryModeBadge(r.delivery_mode);
+  const warrantyBadge = warrantyDaysLabel(r.warranty_days, r.warranty);
   const priceChanged =
     Boolean(r.verified) &&
     typeof r.real_price === 'number' &&
@@ -71,18 +100,23 @@ export const OfferRow = React.memo(function OfferRow({
   const isGone = r.listed === false;
   const host = r.shop_host || hostFromURL(r.url);
   const compact = density === 'compact';
+  const isTrusted = shopTrust?.status === 'trusted';
+  const isBlocked = shopTrust?.status === 'blocked';
 
   return (
     <div
+      onClick={onSelect}
       className={cn(
-        'grid items-center border-b border-[var(--border)] px-3 transition-colors duration-100 hover:bg-[var(--surface-hover)]',
+        'group grid items-center border-b border-[var(--border)] px-3 transition-colors duration-100 hover:bg-[var(--surface-hover)]',
         OFFER_GRID_COLS,
         compact ? 'py-1.5' : 'py-2',
         isVerifying && 'beam-active',
-        isGone && 'opacity-55'
+        isTrusted && 'border-l-2 border-l-emerald-500 bg-emerald-500/[0.03]',
+        isSelected && 'bg-[var(--accent-soft)]/65 ring-1 ring-inset ring-[var(--accent)]/35',
+        (isGone || isBlocked) && 'opacity-55'
       )}
     >
-      {/* 1. 商品信息（点击直接打开原商品购买页） */}
+      {/* 1. 商品信息（点击标题直接打开原商品购买页；点击域名一键反筛该发卡平台） */}
       <div className="pr-3 min-w-0">
         <a
           href={safeHttpURL(r.url)}
@@ -90,7 +124,7 @@ export const OfferRow = React.memo(function OfferRow({
             e.preventDefault();
             onOpenExternal(r.url);
           }}
-          title="点击直达原商品页"
+          title="点击直达原商品页（Enter 键也可打开当前选中行）"
           className={cn(
             'text-left font-medium text-[var(--ink)] hover:text-[var(--accent)] transition-colors leading-snug cursor-pointer block',
             compact ? 'truncate' : 'line-clamp-2'
@@ -109,14 +143,27 @@ export const OfferRow = React.memo(function OfferRow({
           >
             {sourceDisplayName(r.source)}
           </span>
-          {host && <span className="font-mono text-[10.5px]">{host}</span>}
+          {host && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onFilterByHost(host);
+              }}
+              title={`点击仅查看 ${host} 平台上的在售商品`}
+              className="font-mono text-[10.5px] hover:text-[var(--accent)] hover:underline cursor-pointer"
+            >
+              {host}
+            </button>
+          )}
           {r.min_qty && r.min_qty > 1 && (
             <span className="text-amber-600 dark:text-amber-400">{r.min_qty}件起</span>
           )}
           {r.telegram && (
             <button
               type="button"
-              onClick={() => {
+              onClick={(e) => {
+                e.stopPropagation();
                 const tg = r.telegram!.trim();
                 const link = /^https?:\/\//i.test(tg) ? tg : `https://t.me/${tg.replace(/^@/, '')}`;
                 onOpenExternal(link);
@@ -131,7 +178,7 @@ export const OfferRow = React.memo(function OfferRow({
         </div>
       </div>
 
-      {/* 2. 价格与新鲜度 */}
+      {/* 2. 价格、单倍性价比与新鲜度 */}
       <div className="px-2 min-w-0">
         <div className="flex items-baseline gap-1 flex-wrap">
           <span
@@ -156,6 +203,12 @@ export const OfferRow = React.memo(function OfferRow({
             <Badge variant="emerald">实核</Badge>
           ) : null}
         </div>
+
+        {unitPrice !== null && (
+          <div className="mt-0.5 text-[10.5px] font-medium text-[var(--accent)] tabular-nums">
+            约 ¥{fmtPrice(unitPrice)} / x
+          </div>
+        )}
 
         {priceChanged && (
           <div className="mt-0.5 flex items-center gap-1 text-[10.5px] tabular-nums">
@@ -219,7 +272,7 @@ export const OfferRow = React.memo(function OfferRow({
         </div>
       </div>
 
-      {/* 3. 规格 / 属性（无倍率商品不冗余展示占位横杠） */}
+      {/* 3. 规格 / 履约 / 质保结构化徽章 */}
       <div className="px-2 flex flex-wrap gap-1 items-center">
         {r.tier > 0 && (
           <Badge
@@ -236,14 +289,18 @@ export const OfferRow = React.memo(function OfferRow({
             {r.tier}x
           </Badge>
         )}
-        {Boolean(r.business) && <Badge variant="amber">Biz</Badge>}
+        {delivBadge && <Badge variant={delivBadge.variant}>{delivBadge.label}</Badge>}
+        {warrantyBadge && (
+          <Badge variant={warrantyBadge.bad ? 'rose' : 'emerald'}>{warrantyBadge.text}</Badge>
+        )}
+        {Boolean(r.business) && !delivBadge && <Badge variant="amber">Biz</Badge>}
         {Boolean(r.suspect) && <Badge variant="rose">引流</Badge>}
-        {r.warranty && <Badge variant="emerald">保{r.warranty}</Badge>}
         {(r.sources?.length || 0) > 1 && <Badge variant="outline">{r.sources!.length}源</Badge>}
         {r.tier <= 0 &&
+          !delivBadge &&
+          !warrantyBadge &&
           !r.business &&
           !r.suspect &&
-          !r.warranty &&
           (r.sources?.length || 0) <= 1 && <Badge variant="outline">常规</Badge>}
       </div>
 
@@ -264,29 +321,92 @@ export const OfferRow = React.memo(function OfferRow({
         )}
       </div>
 
-      {/* 5. 店铺 */}
+      {/* 5. 店铺（点击一键只看该店；悬浮可快捷标信任/拉黑屏蔽） */}
       <div className="px-2 min-w-0">
-        <div
-          className="flex items-center gap-1 text-[12px] text-[var(--ink-secondary)]"
-          title={r.shop}
-        >
-          <Store className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
-          <span className="truncate">{r.shop || '—'}</span>
+        <div className="flex items-center justify-between gap-1">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (r.shop) onFilterByShop(r.shop);
+            }}
+            className="flex items-center gap-1 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--accent)] min-w-0 cursor-pointer"
+            title={
+              shopTrust?.note
+                ? `${r.shop}（备注：${shopTrust.note}）— 点击只看该店商品`
+                : `${r.shop || '未知店铺'} — 点击只看该店在售商品`
+            }
+          >
+            {isTrusted ? (
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+            ) : isBlocked ? (
+              <Ban className="h-3.5 w-3.5 shrink-0 text-rose-500" />
+            ) : (
+              <Store className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+            )}
+            <span className={cn('truncate', isTrusted && 'font-semibold text-emerald-700 dark:text-emerald-300')}>
+              {r.shop || '—'}
+            </span>
+          </button>
+
+          {/* 悬浮快捷标信任 / 拉黑按钮 */}
+          <div className="hidden group-hover:inline-flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onMarkShop(r, 'trusted');
+              }}
+              title={isTrusted ? '取消信任标记' : '标记为信任店铺（全站高亮置顶）'}
+              className={cn(
+                'rounded p-0.5 cursor-pointer transition-colors',
+                isTrusted
+                  ? 'text-emerald-600 bg-emerald-500/15'
+                  : 'text-[var(--muted)] hover:text-emerald-600 hover:bg-emerald-500/10'
+              )}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onMarkShop(r, 'blocked');
+              }}
+              title={isBlocked ? '取消拉黑' : '拉黑该店铺（全渠道永久隐藏）'}
+              className={cn(
+                'rounded p-0.5 cursor-pointer transition-colors',
+                isBlocked
+                  ? 'text-rose-600 bg-rose-500/15'
+                  : 'text-[var(--muted)] hover:text-rose-600 hover:bg-rose-500/10'
+              )}
+            >
+              <Ban className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
+        {shopTrust?.note && (
+          <div className="mt-0.5 truncate text-[10px] text-emerald-600 dark:text-emerald-400">
+            {shopTrust.note}
+          </div>
+        )}
       </div>
 
-      {/* 6. 核实与操作 */}
+      {/* 6. 核实、90天走势、横向对比、收藏与复制 */}
       <div className="pl-2 flex items-center justify-end gap-0.5">
         <Button
           size="xs"
           variant={r.verified ? 'subtle' : 'outline'}
           disabled={isVerifying || (anyVerifying && !isVerifying) || Boolean(blockTip)}
-          onClick={() => onVerify(r)}
+          onClick={(e) => {
+            e.stopPropagation();
+            onVerify(r);
+          }}
           title={
             blockTip ||
             (r.verified
               ? `已于 ${r.verified_at || '刚刚'} 核实实价（30 分钟缓存）`
-              : '通过真实浏览器内核单条核对原页实价（受防封 IP 护盾保护）')
+              : '单条核对原页实价（快捷键 V）')
           }
         >
           {isVerifying ? (
@@ -305,8 +425,42 @@ export const OfferRow = React.memo(function OfferRow({
               已核
             </>
           ) : (
-            '核实实价'
+            '核实'
           )}
+        </Button>
+
+        <Button
+          size="icon"
+          variant="ghost"
+          className={cn(
+            'h-7 w-7',
+            hasHistory ? 'text-[var(--accent)]' : 'text-[var(--muted)]/55'
+          )}
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenHistory(r);
+          }}
+          title={hasHistory ? '查看该商品近 90 天历史调价曲线' : '查看本地价格快照走势'}
+          aria-label="历史走势"
+        >
+          <LineChart className="h-3.5 w-3.5" />
+        </Button>
+
+        <Button
+          size="icon"
+          variant="ghost"
+          className={cn(
+            'h-7 w-7',
+            isCompared && 'bg-[var(--accent-soft)] text-[var(--accent)]'
+          )}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleCompare(r);
+          }}
+          title={isCompared ? '移出横向对比（快捷键 Space）' : '加入底部横向对比（最多 4 件）'}
+          aria-label="横向对比"
+        >
+          <Scale className="h-3.5 w-3.5" />
         </Button>
 
         <Button
@@ -316,8 +470,11 @@ export const OfferRow = React.memo(function OfferRow({
             'h-7 w-7',
             favorite && 'text-amber-500 hover:text-amber-600'
           )}
-          onClick={() => onToggleFavorite(r)}
-          title={favorite ? '取消收藏' : '收藏并追踪降价'}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleFavorite(r);
+          }}
+          title={favorite ? '取消收藏（快捷键 S）' : '收藏并追踪降价（快捷键 S）'}
           aria-label="收藏商品"
         >
           <Star className={cn('h-3.5 w-3.5', favorite && 'fill-current')} />
@@ -327,25 +484,15 @@ export const OfferRow = React.memo(function OfferRow({
           size="icon"
           variant="ghost"
           className="h-7 w-7"
-          onClick={() => onCopy(r.url)}
-          title="复制商品链接"
+          onClick={(e) => {
+            e.stopPropagation();
+            onCopy(r.url);
+          }}
+          title="复制商品链接（快捷键 C）"
           aria-label="复制商品链接"
         >
           <Copy className="h-3.5 w-3.5" />
         </Button>
-
-        <a
-          href={safeHttpURL(r.url)}
-          onClick={(e) => {
-            e.preventDefault();
-            onOpenExternal(r.url);
-          }}
-          title="在浏览器打开原商品页"
-          aria-label="打开原商品页"
-          className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
-        >
-          <ExternalLink className="h-3.5 w-3.5" />
-        </a>
       </div>
     </div>
   );

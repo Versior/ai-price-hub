@@ -5,6 +5,9 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUpRight,
+  Ban,
+  BellRing,
+  Bookmark,
   CheckCircle2,
   Command,
   Download,
@@ -12,6 +15,7 @@ import {
   Loader2,
   Moon,
   Monitor,
+  Plus,
   RefreshCw,
   RotateCcw,
   Search,
@@ -48,16 +52,23 @@ import { CommandPalette } from '@/components/CommandPalette';
 import { ChannelsView } from '@/components/ChannelsView';
 import { MarketTrendsView } from '@/components/MarketTrendsView';
 import { HomeMarketPulse } from '@/components/HomeMarketPulse';
+import { CompareDrawer } from '@/components/CompareDrawer';
+import { WatchlistDialog } from '@/components/WatchlistDialog';
+import { ProductHistoryDialog } from '@/components/ProductHistoryPopover';
 import {
   MOD_KEY,
   invokeApplySettings,
   invokeChannels,
   invokeClearVerifyCache,
   invokeGetShield,
+  invokeGetSnapshot,
+  invokeNativeNotify,
   invokeSearch,
+  invokeSearchStream,
   invokeTgPreview,
   invokeVerify,
   isMacNative,
+  listenSearchChunk,
   openExternalURL,
 } from '@/lib/bridge';
 import {
@@ -65,39 +76,50 @@ import {
   exportAsCSV,
   formatMarkdownTable,
   loadFavorites,
+  loadFilterPresets,
   loadPriceHistory,
   loadSearchHistory,
   loadSettings,
+  loadShopTrust,
+  loadWatchRules,
   pushSearchHistory,
   recordPricePoints,
   saveFavorites,
+  saveFilterPresets,
   saveSettings,
+  saveShopTrust,
+  saveWatchRules,
 } from '@/lib/storage';
 import {
   cn,
   effectivePrice,
   effectiveStock,
+  effectiveUnitPrice,
   fmtMs,
+  fmtPrice,
   getFreshness,
   hostFromURL,
   isTgOffer,
+  shopTrustKey,
   sourceDisplayName,
 } from '@/lib/utils';
 import type {
   AppSettings,
   BridgePayload,
-  ChannelsPayload,
   FavoriteRecord,
+  FilterPreset,
   OfferItem,
   PricePoint,
   RelayChannel,
+  SearchStreamChunk,
   ShieldStatus,
+  ShopTrustRecord,
   SortMode,
   SourceStatus,
   SupplierChannel,
   TgPreviewResult,
   ThemeMode,
-  VerifyResult,
+  WatchRule,
 } from '@/types';
 
 const KNOWN_TIERS = [1, 2, 3, 5, 10, 20] as const;
@@ -114,6 +136,11 @@ export default function App() {
     loadPriceHistory()
   );
   const [searchHistory, setSearchHistory] = React.useState<string[]>(() => loadSearchHistory());
+  const [shopTrust, setShopTrust] = React.useState<Record<string, ShopTrustRecord>>(() =>
+    loadShopTrust()
+  );
+  const [presets, setPresets] = React.useState<FilterPreset[]>(() => loadFilterPresets());
+  const [watchRules, setWatchRules] = React.useState<WatchRule[]>(() => loadWatchRules());
 
   const [query, setQuery] = React.useState(() => loadSettings().defaultQuery || 'team');
   const [committedQuery, setCommittedQuery] = React.useState(
@@ -125,14 +152,23 @@ export default function App() {
   const [fromCache, setFromCache] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
   const [forceLoading, setForceLoading] = React.useState(false);
+  const [streamProgress, setStreamProgress] = React.useState<{
+    done: number;
+    total: number;
+    fromSnapshot: boolean;
+  } | null>(null);
   const [errorMsg, setErrorMsg] = React.useState('');
   const [shield, setShield] = React.useState<ShieldStatus | null>(null);
   const [verifyingUrl, setVerifyingUrl] = React.useState<string | null>(null);
 
-  // 弹窗状态
+  // 弹窗与对比 / 键盘导航状态
   const [shieldOpen, setShieldOpen] = React.useState(false);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [commandOpen, setCommandOpen] = React.useState(false);
+  const [watchlistOpen, setWatchlistOpen] = React.useState(false);
+  const [historyItem, setHistoryItem] = React.useState<OfferItem | null>(null);
+  const [compareUrls, setCompareUrls] = React.useState<string[]>([]);
+  const [selectedRowIdx, setSelectedRowIdx] = React.useState<number>(-1);
 
   // 视图与多渠道状态
   const [viewIdx, setViewIdx] = React.useState(0);
@@ -149,11 +185,15 @@ export default function App() {
   const [onlyStock, setOnlyStock] = React.useState(true);
   const [businessOnly, setBusinessOnly] = React.useState(false);
   const [dropWeb, setDropWeb] = React.useState(true);
+  const [dropProxy, setDropProxy] = React.useState(false);
+  const [onlyAccount, setOnlyAccount] = React.useState(false);
+  const [onlyWarranty, setOnlyWarranty] = React.useState(false);
   const [dropSuspect, setDropSuspect] = React.useState(true);
   const [onlyLong, setOnlyLong] = React.useState(false);
   const [onlyFresh, setOnlyFresh] = React.useState(false);
   const [onlyFavorites, setOnlyFavorites] = React.useState(false);
   const [hideGone, setHideGone] = React.useState(true);
+  const [showBlockedShops, setShowBlockedShops] = React.useState(false);
   const [pmin, setPmin] = React.useState(() => loadSettings().defaultMinPrice);
   const [pmax, setPmax] = React.useState('');
   const [subQuery, setSubQuery] = React.useState('');
@@ -185,29 +225,61 @@ export default function App() {
   }, []);
 
   const searchSeqRef = React.useRef(0);
+  const watchRulesRef = React.useRef(watchRules);
+  watchRulesRef.current = watchRules;
 
-  const applySearchPayload = React.useCallback((payload: BridgePayload) => {
-    inFlightRef.current = false;
-    setLoading(false);
-    setForceLoading(false);
-    setErrorMsg('');
-    const list = Array.isArray(payload.items) ? payload.items : [];
-    setItems(list);
-    setStatusMap(payload.status || {});
-    setFetchedAt(payload.fetched_at || '');
-    setFromCache(!!payload.cached);
-    if (payload.shield) setShield(payload.shield);
-    setNowSec(Math.floor(Date.now() / 1000));
-    setTierFilter(0);
-    setSourceFilter((prev) => {
-      if (!prev) return '';
-      if (prev === 'tg') return list.some((r) => isTgOffer(r)) ? prev : '';
-      return list.some((r) => r.source === prev || (r.sources || []).includes(prev)) ? prev : '';
+  const applySearchPayload = React.useCallback(
+    (payload: BridgePayload, isFinal = true) => {
+      if (isFinal) {
+        inFlightRef.current = false;
+        setLoading(false);
+        setForceLoading(false);
+        setStreamProgress(null);
+      }
+      setErrorMsg('');
+      const list = Array.isArray(payload.items) ? payload.items : [];
+      setItems(list);
+      setStatusMap(payload.status || {});
+      setFetchedAt(payload.fetched_at || '');
+      setFromCache(!!payload.cached);
+      if (payload.shield) setShield(payload.shield);
+      setNowSec(Math.floor(Date.now() / 1000));
+      if (isFinal) {
+        setSourceFilter((prev) => {
+          if (!prev) return '';
+          if (prev === 'tg') return list.some((r) => isTgOffer(r)) ? prev : '';
+          return list.some((r) => r.source === prev || (r.sources || []).includes(prev)) ? prev : '';
+        });
+        setPriceHistory((prev) => recordPricePoints(prev, list));
+        document.body.dataset.ready = '1';
+      }
+    },
+    []
+  );
+
+  // 订阅 Rust 流式聚合 chunk 事件：每个源一回来立即渲染首屏，无需死等最慢的源
+  React.useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    listenSearchChunk((chunk: SearchStreamChunk) => {
+      if (chunk.seq !== searchSeqRef.current) return;
+      if (chunk.items.length > 0) {
+        setLoading(false);
+      }
+      applySearchPayload(chunk, chunk.finished);
+      if (!chunk.finished) {
+        setStreamProgress({
+          done: chunk.done_sources,
+          total: chunk.total_sources,
+          fromSnapshot: chunk.from_snapshot,
+        });
+      }
+    }).then((fn) => {
+      unlisten = fn;
     });
-    setPriceHistory((prev) => recordPricePoints(prev, list));
-    scrollParentRef.current?.scrollTo({ top: 0 });
-    document.body.dataset.ready = '1';
-  }, []);
+    return () => {
+      unlisten?.();
+    };
+  }, [applySearchPayload]);
 
   const triggerSearch = React.useCallback(
     (qRaw: string, force = false) => {
@@ -218,22 +290,39 @@ export default function App() {
       setCommittedQuery(q);
       inFlightRef.current = true;
       const seq = ++searchSeqRef.current;
+      setTierFilter(0);
+      setSelectedRowIdx(-1);
       setLoading(true);
       setForceLoading(force);
+      setStreamProgress(null);
       setErrorMsg('');
       setSearchHistory(pushSearchHistory(q));
+      scrollParentRef.current?.scrollTo({ top: 0 });
       document.body.dataset.ready = '0';
 
-      invokeSearch(q, force)
+      // SWR：非强制刷新时，先 0ms 秒出磁盘快照，同时后台并发刷新实时源
+      if (!force) {
+        invokeGetSnapshot(q)
+          .then((snap) => {
+            if (seq !== searchSeqRef.current || !snap || !snap.items?.length) return;
+            setLoading(false);
+            applySearchPayload(snap, false);
+            setStreamProgress((cur) => cur || { done: 0, total: 5, fromSnapshot: true });
+          })
+          .catch(() => {});
+      }
+
+      invokeSearchStream(seq, q, force)
         .then((payload) => {
           if (seq !== searchSeqRef.current) return;
-          applySearchPayload(payload);
+          applySearchPayload(payload, true);
         })
         .catch((e) => {
           if (seq !== searchSeqRef.current) return;
           inFlightRef.current = false;
           setLoading(false);
           setForceLoading(false);
+          setStreamProgress(null);
           const msg = e?.message || String(e) || '搜索失败';
           setErrorMsg(msg);
           document.body.dataset.ready = '1';
@@ -314,6 +403,24 @@ export default function App() {
     () => items.some((r) => /只能用网页|无法使用\s*codex|不能用\s*codex/i.test(r.title)),
     [items]
   );
+  const hasProxyOffers = React.useMemo(
+    () => items.some((r) => r.delivery_mode === 'proxy'),
+    [items]
+  );
+  const hasAccountOffers = React.useMemo(
+    () => items.some((r) => r.delivery_mode === 'account'),
+    [items]
+  );
+  const hasWarrantyOffers = React.useMemo(
+    () => items.some((r) => (r.warranty_days ?? 0) > 0 || Boolean(r.warranty)),
+    [items]
+  );
+
+  // 统计当前结果中被个人黑名单屏蔽的商品数量
+  const blockedShopCount = React.useMemo(
+    () => items.filter((r) => shopTrust[shopTrustKey(r)]?.status === 'blocked').length,
+    [items, shopTrust]
+  );
 
   // 使用 useDeferredValue 让滑块/开关 0ms 瞬时动画，过滤与虚拟列表在下一帧无阻塞更新
   const deferredTierFilter = React.useDeferredValue(tierFilter);
@@ -321,11 +428,15 @@ export default function App() {
   const deferredOnlyStock = React.useDeferredValue(onlyStock);
   const deferredBusiness = React.useDeferredValue(businessOnly);
   const deferredDropWeb = React.useDeferredValue(dropWeb);
+  const deferredDropProxy = React.useDeferredValue(dropProxy);
+  const deferredOnlyAccount = React.useDeferredValue(onlyAccount);
+  const deferredOnlyWarranty = React.useDeferredValue(onlyWarranty);
   const deferredDropSuspect = React.useDeferredValue(dropSuspect);
   const deferredOnlyLong = React.useDeferredValue(onlyLong);
   const deferredOnlyFresh = React.useDeferredValue(onlyFresh);
   const deferredOnlyFavs = React.useDeferredValue(onlyFavorites);
   const deferredHideGone = React.useDeferredValue(hideGone);
+  const deferredShowBlocked = React.useDeferredValue(showBlockedShops);
   const deferredPmin = React.useDeferredValue(pmin);
   const deferredPmax = React.useDeferredValue(pmax);
   const deferredSub = React.useDeferredValue(subQuery);
@@ -340,6 +451,7 @@ export default function App() {
     const subTokens = deferredSub.trim().toLowerCase().split(/\s+/).filter(Boolean);
 
     return items.filter((r) => {
+      if (!deferredShowBlocked && shopTrust[shopTrustKey(r)]?.status === 'blocked') return false;
       if (deferredHideGone && r.listed === false) return false;
       if (deferredTierFilter > 0 && r.tier !== deferredTierFilter) return false;
       if (deferredTierFilter === -1 && r.tier !== 0) return false;
@@ -352,6 +464,12 @@ export default function App() {
         /只能用网页|无法使用\s*codex|不能用\s*codex/i.test(r.title)
       ) {
         return false;
+      }
+      if (deferredDropProxy && hasProxyOffers && r.delivery_mode === 'proxy') return false;
+      if (deferredOnlyAccount && hasAccountOffers && r.delivery_mode !== 'account') return false;
+      if (deferredOnlyWarranty && hasWarrantyOffers) {
+        const wd = r.warranty_days ?? 0;
+        if (wd <= 0 && !r.warranty) return false;
       }
       if (deferredDropSuspect && r.suspect) return false;
       if (deferredOnlyLong && !/长效|不踢|用到死|非轮转|不拉/.test(r.title)) return false;
@@ -373,6 +491,8 @@ export default function App() {
   }, [
     items,
     favorites,
+    shopTrust,
+    deferredShowBlocked,
     deferredHideGone,
     deferredTierFilter,
     deferredOnlyFavs,
@@ -381,6 +501,12 @@ export default function App() {
     hasBusinessOffers,
     deferredDropWeb,
     hasWebOffers,
+    deferredDropProxy,
+    hasProxyOffers,
+    deferredOnlyAccount,
+    hasAccountOffers,
+    deferredOnlyWarranty,
+    hasWarrantyOffers,
     deferredDropSuspect,
     deferredOnlyLong,
     deferredOnlyFresh,
@@ -423,6 +549,18 @@ export default function App() {
     out.sort((a, b) => {
       const pa = effectivePrice(a);
       const pb = effectivePrice(b);
+      if (deferredSort === 'unit') {
+        const ua = effectiveUnitPrice(a) ?? pa;
+        const ub = effectiveUnitPrice(b) ?? pb;
+        if (Math.abs(ua - ub) >= 0.005) return ua - ub;
+        return pa - pb;
+      }
+      if (deferredSort === 'trust') {
+        const ta = shopTrust[shopTrustKey(a)]?.status === 'trusted' ? 1 : 0;
+        const tb = shopTrust[shopTrustKey(b)]?.status === 'trusted' ? 1 : 0;
+        if (tb !== ta) return tb - ta;
+        return pa - pb;
+      }
       if (deferredSort === 'verified') {
         const va = a.verified ? 1 : 0;
         const vb = b.verified ? 1 : 0;
@@ -441,20 +579,35 @@ export default function App() {
       return pa - pb;
     });
     return out;
-  }, [filteredBase, deferredSource, deferredSort]);
+  }, [filteredBase, deferredSource, deferredSort, shopTrust]);
 
-  // 切换过滤条件时自动回到列表顶部
+  // 切换过滤条件时自动回到列表顶部并重置选中行
   React.useEffect(() => {
+    setSelectedRowIdx(-1);
     scrollParentRef.current?.scrollTo({ top: 0 });
   }, [deferredTierFilter, deferredSource, deferredOnlyFavs, deferredSort]);
 
-  const rowEstimate = settings.density === 'compact' ? 62 : 84;
+  const rowEstimate = settings.density === 'compact' ? 62 : 86;
   const rowVirtualizer = useVirtualizer({
     count: filtered.length,
     getScrollElement: () => scrollParentRef.current,
     estimateSize: () => rowEstimate,
+    getItemKey: (idx) => filtered[idx]?.url ?? idx,
     overscan: 6,
   });
+
+  const compareItems = React.useMemo(() => {
+    if (compareUrls.length === 0) return [];
+    const byUrl = new Map(items.map((it) => [it.url.toLowerCase(), it]));
+    return compareUrls
+      .map((u) => byUrl.get(u.toLowerCase()))
+      .filter((x): x is OfferItem => Boolean(x));
+  }, [compareUrls, items]);
+
+  const activeWatchCount = React.useMemo(
+    () => watchRules.filter((r) => r.enabled).length,
+    [watchRules]
+  );
 
   const stats = React.useMemo(() => {
     const valid = filtered.filter((r) => r.listed !== false);
@@ -621,6 +774,286 @@ export default function App() {
     }
   }, []);
 
+  const handleSaveShopTrust = React.useCallback((next: Record<string, ShopTrustRecord>) => {
+    setShopTrust(next);
+    saveShopTrust(next);
+  }, []);
+
+  const handleMarkShop = React.useCallback(
+    (item: OfferItem, status: 'trusted' | 'blocked') => {
+      const key = shopTrustKey(item);
+      const name = item.shop || item.shop_host || hostFromURL(item.url) || '未知店铺';
+      setShopTrust((prev) => {
+        const next = { ...prev };
+        if (next[key]?.status === status) {
+          delete next[key];
+          toast.info(`已取消对「${name}」的${status === 'trusted' ? '信任' : '拉黑'}标记`);
+        } else {
+          next[key] = {
+            key,
+            shopName: name,
+            status,
+            note: prev[key]?.note || '',
+            updatedAt: Date.now(),
+          };
+          toast.success(
+            status === 'trusted'
+              ? `已将「${name}」标为信任店铺（全站高亮）`
+              : `已拉黑「${name}」（全渠道自动隐藏）`
+          );
+        }
+        saveShopTrust(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleToggleCompare = React.useCallback((item: OfferItem) => {
+    const key = item.url.toLowerCase();
+    setCompareUrls((prev) => {
+      if (prev.some((u) => u.toLowerCase() === key)) {
+        return prev.filter((u) => u.toLowerCase() !== key);
+      }
+      if (prev.length >= 4) {
+        toast.warning('最多同时对比 4 件商品，请先移除 1 件');
+        return prev;
+      }
+      return [...prev, item.url];
+    });
+  }, []);
+
+  const handleApplyPreset = React.useCallback(
+    (preset: FilterPreset) => {
+      setViewIdx(0);
+      if (preset.tierFilter !== undefined) setTierFilter(preset.tierFilter);
+      if (preset.sourceFilter !== undefined) setSourceFilter(preset.sourceFilter);
+      if (preset.onlyStock !== undefined) setOnlyStock(preset.onlyStock);
+      if (preset.dropWeb !== undefined) setDropWeb(preset.dropWeb);
+      if (preset.dropProxy !== undefined) setDropProxy(preset.dropProxy);
+      if (preset.onlyAccount !== undefined) setOnlyAccount(preset.onlyAccount);
+      if (preset.onlyWarranty !== undefined) setOnlyWarranty(preset.onlyWarranty);
+      if (preset.dropSuspect !== undefined) setDropSuspect(preset.dropSuspect);
+      if (preset.onlyLong !== undefined) setOnlyLong(preset.onlyLong);
+      if (preset.pmin !== undefined) setPmin(preset.pmin);
+      if (preset.pmax !== undefined) setPmax(preset.pmax);
+      if (preset.subQuery !== undefined) setSubQuery(preset.subQuery);
+      if (preset.sortMode !== undefined) setSortMode(preset.sortMode);
+      if (preset.query) {
+        setQuery(preset.query);
+        triggerSearch(preset.query, false);
+      }
+      toast.success(`已切换筛选预设「${preset.name}」`);
+    },
+    [triggerSearch]
+  );
+
+  const handleSaveCurrentPreset = React.useCallback(() => {
+    const name = window.prompt(
+      '给当前查询 + 筛选组合起一个名字：',
+      `${committedQuery}${tierFilter > 0 ? ` ${tierFilter}x` : ''}${dropProxy ? ' 排反代' : ''}`
+    );
+    if (!name || !name.trim()) return;
+    const preset: FilterPreset = {
+      id: `preset-${Date.now()}`,
+      name: name.trim().slice(0, 18),
+      query: committedQuery,
+      tierFilter,
+      sourceFilter,
+      onlyStock,
+      dropWeb,
+      dropProxy,
+      onlyAccount,
+      onlyWarranty,
+      dropSuspect,
+      onlyLong,
+      pmin,
+      pmax,
+      subQuery,
+      sortMode,
+    };
+    const next = [...presets, preset];
+    setPresets(next);
+    saveFilterPresets(next);
+    toast.success(`已保存筛选预设「${preset.name}」`);
+  }, [
+    committedQuery,
+    tierFilter,
+    sourceFilter,
+    onlyStock,
+    dropWeb,
+    dropProxy,
+    onlyAccount,
+    onlyWarranty,
+    dropSuspect,
+    onlyLong,
+    pmin,
+    pmax,
+    subQuery,
+    sortMode,
+    presets,
+  ]);
+
+  const handleSaveWatchRules = React.useCallback((next: WatchRule[]) => {
+    setWatchRules(next);
+    saveWatchRules(next);
+  }, []);
+
+  // 低频后台价格盯盘：仅查公开聚合 API（0 店铺请求、0 封 IP 风险）
+  const runWatchCheck = React.useCallback(async (manual = false) => {
+    const enabled = watchRulesRef.current.filter((r) => r.enabled);
+    if (enabled.length === 0) {
+      if (manual) toast.info('当前没有开启的盯盘规则');
+      return;
+    }
+    if (manual) toast.info(`正在检测 ${enabled.length} 条盯盘规则…`);
+
+    const byQuery = new Map<string, WatchRule[]>();
+    for (const r of enabled) {
+      const k = r.query.trim().toLowerCase();
+      const arr = byQuery.get(k) || [];
+      arr.push(r);
+      byQuery.set(k, arr);
+    }
+
+    let hitCount = 0;
+    const updatedMap = new Map<string, WatchRule>();
+
+    for (const [, rulesForQ] of byQuery.entries()) {
+      const q = rulesForQ[0].query;
+      try {
+        const res = await invokeSearch(q, false);
+        const list = res.items || [];
+        for (const rule of rulesForQ) {
+          const matched = list
+            .filter((it) => {
+              if (!it.in_stock || it.listed === false || it.suspect) return false;
+              if (rule.tier && rule.tier > 0 && it.tier !== rule.tier) return false;
+              if (rule.dropProxy && it.delivery_mode === 'proxy') return false;
+              if (rule.onlyWarranty && (it.warranty_days ?? 0) <= 0 && !it.warranty) return false;
+              return effectivePrice(it) <= rule.maxPrice;
+            })
+            .sort((a, b) => effectivePrice(a) - effectivePrice(b));
+
+          const best = matched[0];
+          if (best) {
+            const bp = effectivePrice(best);
+            const alreadyNotified =
+              rule.lastTriggeredUrl === best.url &&
+              rule.lastTriggeredPrice !== undefined &&
+              Math.abs(rule.lastTriggeredPrice - bp) < 0.01;
+            if (!alreadyNotified || manual) {
+              hitCount += 1;
+              const title = `盯盘命中：${rule.query} ¥${fmtPrice(bp)}`;
+              const body = `${best.title.slice(0, 48)}（${best.shop || '现货'}）`;
+              toast.success(`${title} — ${body}`, { duration: 6000 });
+              invokeNativeNotify(title, body);
+              updatedMap.set(rule.id, {
+                ...rule,
+                lastTriggeredPrice: bp,
+                lastTriggeredAt: Date.now(),
+                lastTriggeredTitle: best.title,
+                lastTriggeredUrl: best.url,
+              });
+            }
+          }
+        }
+      } catch {
+        // 单个查询失败静默跳过
+      }
+    }
+
+    if (updatedMap.size > 0) {
+      setWatchRules((prev) => {
+        const next = prev.map((r) => updatedMap.get(r.id) || r);
+        saveWatchRules(next);
+        return next;
+      });
+    } else if (manual && hitCount === 0) {
+      toast.info('本轮盯盘检测完成，暂未发现低于目标价的新增现货');
+    }
+  }, []);
+
+  React.useEffect(() => {
+    const id = window.setInterval(() => {
+      if (watchRulesRef.current.some((r) => r.enabled)) {
+        runWatchCheck(false);
+      }
+    }, 20 * 60 * 1000);
+    return () => window.clearInterval(id);
+  }, [runWatchCheck]);
+
+  // 键盘高速导航（↑↓ 移动选中行，Enter 直达，V 核实，S 收藏，C 复制，Space 加入对比）
+  React.useEffect(() => {
+    const onNavKey = (e: KeyboardEvent) => {
+      if (
+        viewIdx !== 0 ||
+        shieldOpen ||
+        settingsOpen ||
+        commandOpen ||
+        watchlistOpen ||
+        Boolean(historyItem)
+      ) {
+        return;
+      }
+      const tag = (document.activeElement?.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (filtered.length === 0) return;
+
+      if (e.key === 'ArrowDown' || e.key === 'j') {
+        e.preventDefault();
+        setSelectedRowIdx((prev) => {
+          const next = Math.min(filtered.length - 1, prev < 0 ? 0 : prev + 1);
+          rowVirtualizer.scrollToIndex(next, { align: 'auto' });
+          return next;
+        });
+      } else if (e.key === 'ArrowUp' || e.key === 'k') {
+        e.preventDefault();
+        setSelectedRowIdx((prev) => {
+          const next = Math.max(0, prev <= 0 ? 0 : prev - 1);
+          rowVirtualizer.scrollToIndex(next, { align: 'auto' });
+          return next;
+        });
+      } else if (selectedRowIdx >= 0 && selectedRowIdx < filtered.length) {
+        const cur = filtered[selectedRowIdx];
+        if (!cur) return;
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          openExternalURL(cur.url);
+        } else if (e.key.toLowerCase() === 'v') {
+          e.preventDefault();
+          handleVerifyOne(cur);
+        } else if (e.key.toLowerCase() === 's') {
+          e.preventDefault();
+          handleToggleFavorite(cur);
+        } else if (e.key.toLowerCase() === 'c') {
+          e.preventDefault();
+          handleCopy(cur.url);
+        } else if (e.key === ' ') {
+          e.preventDefault();
+          handleToggleCompare(cur);
+        }
+      }
+    };
+    window.addEventListener('keydown', onNavKey);
+    return () => window.removeEventListener('keydown', onNavKey);
+  }, [
+    viewIdx,
+    shieldOpen,
+    settingsOpen,
+    commandOpen,
+    watchlistOpen,
+    historyItem,
+    filtered,
+    selectedRowIdx,
+    rowVirtualizer,
+    handleVerifyOne,
+    handleToggleFavorite,
+    handleCopy,
+    handleToggleCompare,
+  ]);
+
   const handleSaveSettings = React.useCallback((next: AppSettings) => {
     setSettings(next);
     saveSettings(next);
@@ -634,11 +1067,15 @@ export default function App() {
     setOnlyStock(true);
     setBusinessOnly(false);
     setDropWeb(true);
+    setDropProxy(false);
+    setOnlyAccount(false);
+    setOnlyWarranty(false);
     setDropSuspect(true);
     setOnlyLong(false);
     setOnlyFresh(false);
     setOnlyFavorites(false);
     setHideGone(true);
+    setShowBlockedShops(false);
     setPmin(settings.defaultMinPrice);
     setPmax('');
     setSubQuery('');
@@ -802,6 +1239,26 @@ export default function App() {
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-9 rounded-xl px-2.5"
+                      onClick={() => setWatchlistOpen(true)}
+                    >
+                      <BellRing className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      <span>盯盘</span>
+                      {activeWatchCount > 0 && (
+                        <Badge variant="emerald" className="px-1.5 py-0 text-[10.5px]">
+                          {activeWatchCount}
+                        </Badge>
+                      )}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>低频心理价盯盘与店铺黑白名单管理</TooltipContent>
+                </Tooltip>
+
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
                       variant={wafAlertCount > 0 ? 'danger' : 'outline'}
                       size="sm"
                       className="h-9 rounded-xl px-3"
@@ -896,7 +1353,7 @@ export default function App() {
                 })}
                 {searchHistory
                   .filter((h) => !settings.quickQueries.some((q0) => q0.toLowerCase() === h.toLowerCase()))
-                  .slice(0, 3)
+                  .slice(0, 2)
                   .map((h) => (
                     <button
                       key={`h-${h}`}
@@ -911,6 +1368,46 @@ export default function App() {
                       {h}
                     </button>
                   ))}
+
+                <span className="h-3.5 w-px bg-[var(--border)] mx-1 shrink-0" aria-hidden="true" />
+                <Bookmark className="h-3 w-3 text-[var(--muted)] shrink-0" />
+                {presets.map((p) => (
+                  <span key={p.id} className="inline-flex items-center shrink-0 group/pre">
+                    <button
+                      type="button"
+                      onClick={() => handleApplyPreset(p)}
+                      title={`一键应用预设「${p.name}」（词：${p.query}）`}
+                      className="rounded-full border border-[var(--accent)]/25 bg-[var(--accent-soft)]/70 px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer transition-colors"
+                    >
+                      {p.name}
+                    </button>
+                    {!p.id.startsWith('preset-codex') &&
+                      !p.id.startsWith('preset-warranty') &&
+                      !p.id.startsWith('preset-claude') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = presets.filter((x) => x.id !== p.id);
+                            setPresets(next);
+                            saveFilterPresets(next);
+                          }}
+                          title="删除此预设"
+                          className="ml-0.5 text-[var(--muted)] hover:text-rose-500 cursor-pointer"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                  </span>
+                ))}
+                <button
+                  type="button"
+                  onClick={handleSaveCurrentPreset}
+                  title="把当前关键词 + 筛选组合保存为一键预设"
+                  className="inline-flex items-center gap-0.5 rounded-full border border-dashed border-[var(--border)] px-2 py-0.5 text-[10.5px] text-[var(--muted)] hover:border-[var(--accent)]/40 hover:text-[var(--accent)] cursor-pointer shrink-0"
+                >
+                  <Plus className="h-2.5 w-2.5" />
+                  存预设
+                </button>
               </div>
 
               <LiquidSegmented
@@ -998,11 +1495,18 @@ export default function App() {
               <span className="text-[11.5px] text-[var(--muted)] tabular-nums">
                 / {items.length}
               </span>
-              {fromCache && (
+              {streamProgress ? (
+                <Badge variant="sky" className="px-1.5 py-0 text-[10px] inline-flex items-center gap-1">
+                  <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                  {streamProgress.fromSnapshot && streamProgress.done === 0
+                    ? '快照秒开 · 同步实时源…'
+                    : `同步 ${streamProgress.done}/${streamProgress.total} 源…`}
+                </Badge>
+              ) : fromCache ? (
                 <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
                   缓存
                 </Badge>
-              )}
+              ) : null}
               {fetchedAt && (
                 <span className="text-[11px] text-[var(--muted)] tabular-nums hidden xl:inline">
                   {fetchedAt.slice(11, 19)}
@@ -1200,6 +1704,8 @@ export default function App() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="price">有效价从低到高</SelectItem>
+                    <SelectItem value="unit">单倍性价比优先</SelectItem>
+                    <SelectItem value="trust">信任店铺优先</SelectItem>
                     <SelectItem value="new">最新采集优先</SelectItem>
                     <SelectItem value="stock">库存多的优先</SelectItem>
                     <SelectItem value="verified">已核实实价优先</SelectItem>
@@ -1239,6 +1745,27 @@ export default function App() {
               {(
                 [
                   { label: '只看有货', checked: onlyStock, toggle: () => setOnlyStock((v) => !v), show: true },
+                  {
+                    label: '排仅反代',
+                    checked: dropProxy,
+                    toggle: () => setDropProxy((v) => !v),
+                    title: '剔除仅提供 sub2/cpa 反代无账密的商品',
+                    show: hasProxyOffers,
+                  },
+                  {
+                    label: '仅账密',
+                    checked: onlyAccount,
+                    toggle: () => setOnlyAccount((v) => !v),
+                    title: '仅保留提供独立账号密码的直登商品',
+                    show: hasAccountOffers,
+                  },
+                  {
+                    label: '仅质保',
+                    checked: onlyWarranty,
+                    toggle: () => setOnlyWarranty((v) => !v),
+                    title: '仅保留明确标明质保天数的商品，自动过滤无质保',
+                    show: hasWarrantyOffers,
+                  },
                   { label: '排网页版', checked: dropWeb, toggle: () => setDropWeb((v) => !v), show: hasWebOffers },
                   {
                     label: '滤引流',
@@ -1270,6 +1797,23 @@ export default function App() {
                   {f.label}
                 </button>
               ))}
+
+              {blockedShopCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowBlockedShops((v) => !v)}
+                  title="点击切换是否显示已被您拉黑的店铺商品"
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11.5px] font-medium transition-colors cursor-pointer select-none',
+                    showBlockedShops
+                      ? 'border-rose-500/40 bg-rose-500/12 text-rose-600 dark:text-rose-400'
+                      : 'border-[var(--border)] bg-transparent text-[var(--muted)] hover:text-[var(--ink)]'
+                  )}
+                >
+                  <Ban className="h-3 w-3" />
+                  {showBlockedShops ? `显示黑店 (${blockedShopCount})` : `已蔽 ${blockedShopCount} 条`}
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1337,15 +1881,24 @@ export default function App() {
                   <div className="pr-3">商品信息（点击直达）</div>
                   <button
                     type="button"
-                    onClick={() => setSortMode((m) => (m === 'price' ? 'new' : 'price'))}
+                    onClick={() =>
+                      setSortMode((m) => (m === 'price' ? 'unit' : m === 'unit' ? 'new' : 'price'))
+                    }
                     className={cn(
                       'px-2 inline-flex items-center gap-1 text-left cursor-pointer hover:text-[var(--ink)] transition-colors',
-                      (sortMode === 'price' || sortMode === 'new') && 'text-[var(--accent)]'
+                      (sortMode === 'price' || sortMode === 'unit' || sortMode === 'new') &&
+                        'text-[var(--accent)]'
                     )}
-                    title="点击在「有效价从低到高」与「最新采集优先」间切换"
+                    title="点击在「有效价 → 单倍性价比 → 最新采集」间循环切换"
                   >
-                    <span>{sortMode === 'new' ? '价格 · 最新' : '价格'}</span>
-                    {(sortMode === 'price' || sortMode === 'new') && (
+                    <span>
+                      {sortMode === 'unit'
+                        ? '价格 · 单倍优'
+                        : sortMode === 'new'
+                          ? '价格 · 最新'
+                          : '价格'}
+                    </span>
+                    {(sortMode === 'price' || sortMode === 'unit' || sortMode === 'new') && (
                       <ArrowDown className="h-3 w-3 shrink-0" />
                     )}
                   </button>
@@ -1383,6 +1936,8 @@ export default function App() {
                       const item = filtered[vRow.index];
                       if (!item) return null;
                       const keyLower = item.url.toLowerCase();
+                      const trustRec = shopTrust[shopTrustKey(item)];
+                      const localHist = priceHistory[keyLower] || [];
                       return (
                         <div
                           key={item.url}
@@ -1400,10 +1955,26 @@ export default function App() {
                             item={item}
                             density={settings.density}
                             nowSec={nowSec}
+                            isSelected={selectedRowIdx === vRow.index}
                             isVerifying={verifyingUrl === item.url}
                             anyVerifying={Boolean(verifyingUrl)}
                             blockTip={getHostBlockTip(item)}
                             favorite={favorites[keyLower]}
+                            shopTrust={trustRec}
+                            hasHistory={Boolean(item.lowb_id) || localHist.length >= 2}
+                            isCompared={compareUrls.some((u) => u.toLowerCase() === keyLower)}
+                            onSelect={() => setSelectedRowIdx(vRow.index)}
+                            onFilterByHost={(host) => {
+                              setSubQuery(host);
+                              toast.info(`已筛选平台：${host}`);
+                            }}
+                            onFilterByShop={(shop) => {
+                              setSubQuery(shop);
+                              toast.info(`已筛选店铺：${shop}`);
+                            }}
+                            onMarkShop={handleMarkShop}
+                            onToggleCompare={handleToggleCompare}
+                            onOpenHistory={(it) => setHistoryItem(it)}
                             onToggleFavorite={handleToggleFavorite}
                             onVerify={handleVerifyOne}
                             onCopy={(u) => handleCopy(u)}
@@ -1426,7 +1997,7 @@ export default function App() {
             </span>
             <div className="flex items-center gap-2 tabular-nums shrink-0">
               <span className="hidden xl:inline opacity-85">
-                {MOD_KEY}K 命令 · {MOD_KEY}L 搜索 · / 过滤 · {MOD_KEY}R 强刷 · {MOD_KEY}, 设置
+                ↑↓ 选行 · Enter 直达 · V 核实 · Space 对比 · {MOD_KEY}K 命令 · / 过滤
               </span>
               <div className="inline-flex items-center gap-1.5">
                 <button
@@ -1439,13 +2010,47 @@ export default function App() {
                     <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
                   </svg>
                   <span>Versior/ai-price-hub</span>
-                  <span className="text-[10px] text-[var(--muted)] font-normal">v4.1</span>
+                  <span className="text-[10px] text-[var(--muted)] font-normal">v5.0</span>
                   <ArrowUpRight className="h-2.5 w-2.5 opacity-70" />
                 </button>
               </div>
             </div>
           </footer>
         </main>
+
+        {/* 底部横向对比悬浮条与并排对比弹窗 */}
+        <CompareDrawer
+          items={compareItems}
+          shopTrust={shopTrust}
+          nowSec={nowSec}
+          verifyingUrl={verifyingUrl}
+          onRemove={(url) =>
+            setCompareUrls((prev) => prev.filter((u) => u.toLowerCase() !== url.toLowerCase()))
+          }
+          onClear={() => setCompareUrls([])}
+          onVerify={handleVerifyOne}
+          onOpenExternal={openExternalURL}
+        />
+
+        {/* 单品 90 天历史走势弹窗 */}
+        <ProductHistoryDialog
+          item={historyItem}
+          localHistory={historyItem ? priceHistory[historyItem.url.toLowerCase()] || [] : []}
+          onClose={() => setHistoryItem(null)}
+        />
+
+        {/* 低频盯盘与店铺黑白名单管理弹窗 */}
+        <WatchlistDialog
+          open={watchlistOpen}
+          onOpenChange={setWatchlistOpen}
+          defaultQuery={committedQuery}
+          watchRules={watchRules}
+          shopTrust={shopTrust}
+          onSaveWatchRules={handleSaveWatchRules}
+          onSaveShopTrust={handleSaveShopTrust}
+          onRunWatchNow={() => runWatchCheck(true)}
+          onOpenExternal={openExternalURL}
+        />
 
         {/* 弹窗组 */}
         <ShieldDialog

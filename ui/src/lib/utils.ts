@@ -99,3 +99,47 @@ export function isTgOffer(item: Pick<OfferItem, 'telegram' | 'shop_host' | 'url'
   if (host === 't.me' || host === 'telegram.me' || host.endsWith('.t.me')) return true;
   return /^https?:\/\/(t\.me|telegram\.me)\//i.test(item.url);
 }
+
+export function shopTrustKey(item: Pick<OfferItem, 'shop' | 'shop_host' | 'url'>): string {
+  const s = (item.shop || '').trim().toLowerCase();
+  if (s && s !== '—') return `shop:${s}`;
+  const h = (item.shop_host || hostFromURL(item.url)).toLowerCase();
+  return h ? `host:${h}` : '';
+}
+
+export function effectiveUnitPrice(item: OfferItem): number | null {
+  const p = effectivePrice(item);
+  if (item.tier > 1 && isFinite(p) && p > 0) {
+    return Number((p / item.tier).toFixed(2));
+  }
+  return null;
+}
+
+export function deliveryModeBadge(
+  mode?: string
+): { label: string; variant: 'emerald' | 'amber' | 'sky' | 'violet' } | null {
+  switch (mode) {
+    case 'account':
+      return { label: '账密号', variant: 'emerald' };
+    case 'proxy':
+      return { label: '仅反代', variant: 'amber' };
+    case 'invite':
+      return { label: '代充/链接', variant: 'sky' };
+    case 'seat':
+      return { label: '拼车位', variant: 'violet' };
+    default:
+      return null;
+  }
+}
+
+export function warrantyDaysLabel(days?: number, raw?: string): { text: string; bad: boolean } | null {
+  if (typeof days === 'number') {
+    if (days < 0) return { text: '无质保', bad: true };
+    if (days === 0) return { text: '保首登', bad: false };
+    if (days === 1) return { text: '保24h', bad: false };
+    if (days >= 365) return { text: '翻车包补', bad: false };
+    return { text: `保${days}天`, bad: false };
+  }
+  if (raw && raw.trim()) return { text: `保${raw.trim()}`, bad: false };
+  return null;
+}
